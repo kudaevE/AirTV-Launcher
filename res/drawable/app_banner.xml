@@ -4,38 +4,40 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
+    <!-- Pure pitch-black obsidian cinema base -->
     <path
-        android:fillColor="#0D1420"
+        android:fillColor="#08090C"
         android:pathData="M0,0 L320,0 L320,180 L0,180 Z" />
+    <!-- Subtle monochrome silk ribbon wave -->
     <path
-        android:fillColor="#17253D"
-        android:fillAlpha="0.7"
-        android:pathData="M0,0 L320,0 L320,90 C240,118 80,68 0,104 Z" />
+        android:fillColor="#151820"
+        android:fillAlpha="0.85"
+        android:pathData="M0,108 C88,68 212,132 320,62 L320,104 C216,162 94,108 0,144 Z" />
     <path
-        android:strokeColor="#60A5FA"
-        android:strokeWidth="5"
+        android:strokeColor="#28FFFFFF"
+        android:strokeWidth="1.2"
+        android:pathData="M0,108 C88,68 212,132 320,62" />
+    <!-- Left obsidian emblem squircle -->
+    <path
+        android:fillColor="#13151B"
+        android:strokeColor="#30FFFFFF"
+        android:strokeWidth="1.4"
+        android:pathData="M126,52 L194,52 C202,52 208,58 208,66 L208,114 C208,122 202,128 194,128 L126,128 C118,128 112,122 112,114 L112,66 C112,58 118,52 126,52 Z" />
+    <!-- Iconic AirTV frame + upward Air chevron -->
+    <path
+        android:strokeColor="#F2F4F8"
+        android:strokeWidth="4.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M78,60 L132,60 C136,60 139,63 139,67 L139,106 C139,110 136,113 132,113 L78,113 C74,113 71,110 71,106 L71,67 C71,63 74,60 78,60 Z" />
+        android:pathData="M134,69 L186,69 C189.5,69 192,71.5 192,75 L192,102 C192,105.5 189.5,108 186,108 L171,108 L160,84 L149,108 L134,108 C130.5,108 128,105.5 128,102 L128,75 C128,71.5 130.5,69 134,69 Z" />
     <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M99,76 L117,86.5 L99,97 Z" />
-    <path
-        android:strokeColor="#94A3B8"
-        android:strokeWidth="4.5"
+        android:strokeColor="#D1D6E0"
+        android:strokeWidth="3.8"
         android:strokeLineCap="round"
-        android:pathData="M91,123 L119,123" />
+        android:strokeLineJoin="round"
+        android:pathData="M150.5,107.5 L160,101.5 L169.5,107.5" />
+    <!-- Emerald precision LED dot -->
     <path
         android:fillColor="#34D399"
-        android:pathData="M164,82 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
-    <path
-        android:strokeColor="#F8FAFC"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:pathData="M180,82 L248,82" />
-    <path
-        android:strokeColor="#94A3B8"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M160,103 L232,103" />
+        android:pathData="M196,118 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
 </vector>

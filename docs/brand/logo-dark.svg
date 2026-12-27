@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="104" viewBox="0 0 420 104" fill="none">
+  <defs>
+    <linearGradient id="tileBg" x1="12" y1="10" x2="94" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17191F"/>
+      <stop offset="100%" stop-color="#08090C"/>
+    </linearGradient>
+    <linearGradient id="tileRim" x1="52" y1="10" x2="52" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="38" y1="34" x2="68" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#C8CED8"/>
+    </linearGradient>
+  </defs>
+  <!-- Obsidian Squircle Mark -->
+  <rect x="10" y="10" width="84" height="84" rx="22" fill="url(#tileBg)" stroke="url(#tileRim)" stroke-width="1.5"/>
+  <!-- Architectural Cinema Screen Frame -->
+  <rect x="25" y="30" width="54" height="36" rx="8.5" stroke="#E4E7EC" stroke-width="2.6" stroke-opacity="0.92"/>
+  <!-- Minimalist Play / Air Prism -->
+  <path d="M46.5 40.5 L61.5 48 L46.5 55.5 Z" fill="url(#prism)"/>
+  <!-- Precision Stand Hairline -->
+  <line x1="40" y1="74" x2="64" y2="74" stroke="#717684" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- Signature Live Emerald Dot -->
+  <circle cx="71.5" cy="74" r="3.2" fill="#34D399"/>
+
+  <!-- Wordmark (Dark Theme) -->
+  <text x="114" y="60" fill="#F5F5F7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="44" font-weight="300" letter-spacing="-1.2">Air<tspan font-weight="600">TV</tspan></text>
+  <text x="116" y="81" fill="#8C909B" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" letter-spacing="3.6">ANDROID TV LAUNCHER</text>
+</svg>

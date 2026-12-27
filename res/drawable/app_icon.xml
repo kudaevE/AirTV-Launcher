@@ -4,25 +4,30 @@
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
+    <!-- Matte obsidian squircle -->
     <path
-        android:fillColor="#111827"
-        android:pathData="M10,2 L38,2 C42.4,2 46,5.6 46,10 L46,38 C46,42.4 42.4,46 38,46 L10,46 C5.6,46 2,42.4 2,38 L2,10 C2,5.6 5.6,2 10,2 Z" />
+        android:fillColor="#0D0E12"
+        android:pathData="M11,2 L37,2 C42,2 46,6 46,11 L46,37 C46,42 42,46 37,46 L11,46 C6,46 2,42 2,37 L2,11 C2,6 6,2 11,2 Z" />
+    <!-- Subtle top brushed-titanium rim -->
     <path
-        android:fillColor="#1E293B"
-        android:pathData="M10,2 L38,2 C42.4,2 46,5.6 46,10 L46,24 L2,24 L2,10 C2,5.6 5.6,2 10,2 Z"
-        android:fillAlpha="0.55" />
+        android:strokeColor="#38FFFFFF"
+        android:strokeWidth="1.0"
+        android:pathData="M11,2.6 L37,2.6 C41.6,2.6 45.4,6.4 45.4,11 L45.4,37 C45.4,41.6 41.6,45.4 37,45.4 L11,45.4 C6.4,45.4 2.6,41.6 2.6,37 L2.6,11 C2.6,6.4 6.4,2.6 11,2.6 Z" />
+    <!-- Iconic AirTV cinema frame + upward Air-A chevron -->
     <path
-        android:strokeColor="#60A5FA"
-        android:strokeWidth="2.8"
+        android:strokeColor="#ECEFF4"
+        android:strokeWidth="2.6"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M11,14 L37,14 C38.7,14 40,15.3 40,17 L40,31 C40,32.7 38.7,34 37,34 L11,34 C9.3,34 8,32.7 8,31 L8,17 C8,15.3 9.3,14 11,14 Z" />
+        android:pathData="M13,15 L35,15 C36.8,15 38.2,16.4 38.2,18.2 L38.2,29.5 C38.2,31.3 36.8,32.7 35,32.7 L29.2,32.7 L24,22.2 L18.8,32.7 L13,32.7 C11.2,32.7 9.8,31.3 9.8,29.5 L9.8,18.2 C9.8,16.4 11.2,15 13,15 Z" />
     <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M21,19.5 L29.5,24 L21,28.5 Z" />
-    <path
-        android:strokeColor="#94A3B8"
+        android:strokeColor="#D5DAE3"
         android:strokeWidth="2.4"
         android:strokeLineCap="round"
-        android:pathData="M18,38 L30,38" />
+        android:strokeLineJoin="round"
+        android:pathData="M19.5,32.5 L24,29.6 L28.5,32.5" />
+    <!-- Signature emerald status indicator dot -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M37.5,38.5 m-2.1,0 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0" />
 </vector>
