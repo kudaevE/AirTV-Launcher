@@ -1,0 +1,542 @@
+package com.airtv.launcher;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Single lightweight SharedPreferences backing store for all AirTV Launcher state
+ * with clean JSON export/import support for backup & multi-TV migration.
+ */
+public final class Prefs {
+
+    private static final String FILE = "airtv_prefs";
+
+    private static final String KEY_PINNED = "pinned_pkgs";
+    private static final String KEY_PINNED_INIT = "pinned_initialized";
+    private static final String KEY_HIDDEN = "hidden_pkgs";
+    private static final String KEY_THEME = "backdrop_style";
+    private static final String KEY_COLUMNS = "grid_columns";
+    private static final String KEY_MINIMAL_MODE = "minimal_mode";
+    private static final String KEY_SHOW_WEATHER = "show_weather";
+    private static final String KEY_SHOW_VPN = "show_vpn";
+    private static final String KEY_SHOW_MUSIC = "show_music";
+    private static final String KEY_SHOW_RAM = "show_ram";
+    private static final String KEY_SHOW_INPUTS = "show_inputs";
+    private static final String KEY_SHOW_HINTS = "show_hints";
+    private static final String KEY_CLOCK_24H = "clock_24h";
+    private static final String KEY_REACTIVE_GLOW = "reactive_glow";
+    private static final String KEY_DARK_CARDS = "dark_cards";
+    private static final String KEY_HIDE_PINNED_IN_ALL = "hide_pinned_in_all";
+    private static final String KEY_IDLE_MINUTES = "idle_clock_min";
+    private static final String KEY_SETUP_DONE = "setup_done";
+    private static final String KEY_DISABLED_LAUNCHERS = "disabled_launchers";
+    private static final String KEY_OVERSCAN_SAFE = "overscan_safe";
+    private static final String KEY_CLICK_SOUNDS = "click_sounds";
+    private static final String KEY_LANG_MODE = "lang_mode";
+    private static final String KEY_MAPPED_KEY = "mapped_key_code";
+    private static final String KEY_MAPPED_SCAN = "mapped_scan_code";
+    private static final String KEY_MAPPED_LABEL = "mapped_key_label";
+    private static final String KEY_MAPPED_ACTION = "mapped_key_action";
+    private static final String KEY_MAPPED_KEYS = "mapped_keys_json";
+    private static final String KEY_HOLD_BACK_VPN = "hold_back_vpn";
+
+    public static final class KeyBinding {
+        public final int keyCode;
+        public final int scanCode;
+        public final String label;
+        public final String action;
+
+        public KeyBinding(int keyCode, int scanCode, String label, String action) {
+            this.keyCode = keyCode;
+            this.scanCode = scanCode;
+            this.label = label != null ? label : "";
+            this.action = (action != null && !action.isEmpty()) ? action : "vpn";
+        }
+
+        public boolean matches(int kc, int sc) {
+            if (keyCode == 0 && scanCode == 0) return false;
+            return (scanCode > 0 && sc == scanCode)
+                    || (scanCode == 0 && keyCode > 0 && kc == keyCode)
+                    || (keyCode > 0 && kc == keyCode && (sc == 0 || scanCode == sc));
+        }
+
+        public String displayLabel() {
+            return !label.isEmpty() ? label : HappToggleService.describeKey(keyCode, scanCode);
+        }
+    }
+
+    private static final String KEY_WEATHER_CITY = "weather_city";
+    private static final String KEY_WEATHER_LAT = "weather_lat";
+    private static final String KEY_WEATHER_LON = "weather_lon";
+    private static final String KEY_WEATHER_CACHE = "weather_cache_json";
+    private static final String KEY_WEATHER_TS = "weather_cache_ts";
+    private static final String KEY_WEATHER_FAHRENHEIT = "weather_fahrenheit";
+
+    private static final String KEY_VPN_PKG = "vpn_pkg";
+    private static final String KEY_VPN_ONE_CLICK = "vpn_one_click";
+
+    public static final int BACKDROP_SILK = 0;
+    public static final int BACKDROP_WINTER_SNOW = 1;
+    public static final int BACKDROP_FESTIVE_BOKEH = 2;
+    public static final int BACKDROP_AURORA = 3;
+    public static final int BACKDROP_EMBER = 4;
+    public static final int BACKDROP_SPACE = 5;
+    public static final int BACKDROP_PURE_BLACK = 6;
+
+    public static final int THEME_COUNT = 7;
+
+    public static String themeName(int id) {
+        switch (id) {
+            case BACKDROP_WINTER_SNOW: return I18n.t("Зимняя ночь (Снег)", "Winter Snow");
+            case BACKDROP_FESTIVE_BOKEH: return I18n.t("Новогодний боке", "Festive Bokeh");
+            case BACKDROP_AURORA: return I18n.t("Северное сияние", "Arctic Aurora");
+            case BACKDROP_EMBER: return I18n.t("Тёплый камин", "Warm Ember");
+            case BACKDROP_SPACE: return I18n.t("Звёздное небо", "Deep Space");
+            case BACKDROP_PURE_BLACK: return I18n.t("Чистый чёрный OLED", "Pure Black OLED");
+            case BACKDROP_SILK:
+            default: return I18n.t("Чёрный шёлк", "Black Silk");
+        }
+    }
+
+    public static String themeSubtitle(int id) {
+        switch (id) {
+            case BACKDROP_WINTER_SNOW: return I18n.t("Мягкий снегопад в тёмном зимнем небе", "Soft drifting snow in midnight sky");
+            case BACKDROP_FESTIVE_BOKEH: return I18n.t("Тёплые огни ёлки в глубоком боке", "Warm out-of-focus holiday lights");
+            case BACKDROP_AURORA: return I18n.t("Спокойные волны полярного сияния", "Calm polar aurora ribbons");
+            case BACKDROP_EMBER: return I18n.t("Тёплые угольки в ночной темноте", "Floating warm fireplace embers");
+            case BACKDROP_SPACE: return I18n.t("Ночное небо и редкие падающие звёзды", "Crisp stars & slow meteors");
+            case BACKDROP_PURE_BLACK: return I18n.t("Статичный #000000 без анимации", "Static #000000, zero animation");
+            case BACKDROP_SILK:
+            default: return I18n.t("Плавные монохромные ленты шёлка", "Monochrome liquid silk ribbons");
+        }
+    }
+
+    private final SharedPreferences sp;
+
+    public Prefs(Context context) {
+        Context storageCtx = context.isDeviceProtectedStorage()
+                ? context
+                : context.createDeviceProtectedStorageContext();
+        this.sp = storageCtx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    public boolean isPinnedInitialized() {
+        return sp.getBoolean(KEY_PINNED_INIT, false);
+    }
+
+    public List<String> getPinnedPackages() {
+        String raw = sp.getString(KEY_PINNED, "");
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return out;
+        for (String item : raw.split(",")) {
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty() && !out.contains(trimmed)) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
+    public void setPinnedPackages(List<String> packages) {
+        StringBuilder sb = new StringBuilder();
+        Set<String> seen = new LinkedHashSet<>(packages);
+        for (String pkg : seen) {
+            if (pkg == null || pkg.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(pkg.trim());
+        }
+        sp.edit()
+                .putString(KEY_PINNED, sb.toString())
+                .putBoolean(KEY_PINNED_INIT, true)
+                .apply();
+    }
+
+    public void togglePinned(String pkg) {
+        List<String> list = getPinnedPackages();
+        if (list.contains(pkg)) {
+            list.remove(pkg);
+        } else {
+            list.add(pkg);
+        }
+        setPinnedPackages(list);
+    }
+
+    public boolean movePinned(String pkg, int delta) {
+        List<String> list = getPinnedPackages();
+        int idx = list.indexOf(pkg);
+        if (idx < 0) return false;
+        int next = idx + delta;
+        if (next < 0 || next >= list.size()) return false;
+        list.remove(idx);
+        list.add(next, pkg);
+        setPinnedPackages(list);
+        return true;
+    }
+
+    public Set<String> getHiddenPackages() {
+        String raw = sp.getString(KEY_HIDDEN, "");
+        Set<String> out = new HashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            out.addAll(Arrays.asList(raw.split(",")));
+            out.remove("");
+        }
+        return out;
+    }
+
+    public void setHidden(String pkg, boolean hide) {
+        Set<String> set = getHiddenPackages();
+        if (hide) {
+            set.add(pkg);
+            List<String> pinned = getPinnedPackages();
+            if (pinned.remove(pkg)) setPinnedPackages(pinned);
+        } else {
+            set.remove(pkg);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String p : set) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(p);
+        }
+        sp.edit().putString(KEY_HIDDEN, sb.toString()).apply();
+    }
+
+    public int getThemeId() {
+        int t = sp.getInt(KEY_THEME, BACKDROP_SILK);
+        return (t < 0 || t >= THEME_COUNT) ? BACKDROP_SILK : t;
+    }
+
+    public void setThemeId(int themeId) {
+        sp.edit().putInt(KEY_THEME, themeId % THEME_COUNT).apply();
+    }
+
+    public boolean isReactiveGlow() { return sp.getBoolean(KEY_REACTIVE_GLOW, true); }
+    public void setReactiveGlow(boolean v) { sp.edit().putBoolean(KEY_REACTIVE_GLOW, v).apply(); }
+
+    public boolean isDarkCards() { return sp.getBoolean(KEY_DARK_CARDS, true); }
+    public void setDarkCards(boolean v) { sp.edit().putBoolean(KEY_DARK_CARDS, v).apply(); }
+
+    public boolean isShowInputs() { return sp.getBoolean(KEY_SHOW_INPUTS, true); }
+    public void setShowInputs(boolean v) { sp.edit().putBoolean(KEY_SHOW_INPUTS, v).apply(); }
+
+    public boolean isHidePinnedFromAll() { return sp.getBoolean(KEY_HIDE_PINNED_IN_ALL, true); }
+    public void setHidePinnedFromAll(boolean v) { sp.edit().putBoolean(KEY_HIDE_PINNED_IN_ALL, v).apply(); }
+
+    public int getIdleMinutes() { return sp.getInt(KEY_IDLE_MINUTES, 0); }
+    public void setIdleMinutes(int mins) { sp.edit().putInt(KEY_IDLE_MINUTES, Math.max(0, mins)).apply(); }
+
+    public boolean isSetupDone() { return sp.getBoolean(KEY_SETUP_DONE, false); }
+    public void setSetupDone(boolean done) { sp.edit().putBoolean(KEY_SETUP_DONE, done).apply(); }
+
+    public boolean isOverscanSafe() { return sp.getBoolean(KEY_OVERSCAN_SAFE, false); }
+    public void setOverscanSafe(boolean v) { sp.edit().putBoolean(KEY_OVERSCAN_SAFE, v).apply(); }
+
+    public boolean isClickSounds() { return sp.getBoolean(KEY_CLICK_SOUNDS, true); }
+    public void setClickSounds(boolean v) { sp.edit().putBoolean(KEY_CLICK_SOUNDS, v).apply(); }
+
+    public int getLangMode() { return sp.getInt(KEY_LANG_MODE, 0); }
+    public void setLangMode(int mode) { sp.edit().putInt(KEY_LANG_MODE, mode % 3).apply(); }
+
+    public List<KeyBinding> getKeyBindings() {
+        List<KeyBinding> out = new ArrayList<>();
+        String raw = sp.getString(KEY_MAPPED_KEYS, "");
+        if (raw != null && !raw.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    int kc = o.optInt("k", 0);
+                    int sc = o.optInt("s", 0);
+                    if (kc == 0 && sc == 0) continue;
+                    out.add(new KeyBinding(kc, sc, o.optString("l", ""), o.optString("a", "vpn")));
+                }
+                return out;
+            } catch (Exception ignored) {}
+        }
+        // Seamless one-time migration from legacy single-key storage
+        int legK = sp.getInt(KEY_MAPPED_KEY, 0);
+        int legS = sp.getInt(KEY_MAPPED_SCAN, 0);
+        if (legK > 0 || legS > 0) {
+            out.add(new KeyBinding(legK, legS, sp.getString(KEY_MAPPED_LABEL, ""),
+                    sp.getString(KEY_MAPPED_ACTION, "vpn")));
+        }
+        return out;
+    }
+
+    public void setKeyBindings(List<KeyBinding> list) {
+        JSONArray arr = new JSONArray();
+        if (list != null) {
+            for (KeyBinding b : list) {
+                if (b == null || (b.keyCode == 0 && b.scanCode == 0)) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("k", b.keyCode);
+                    o.put("s", b.scanCode);
+                    o.put("l", b.label);
+                    o.put("a", b.action);
+                    arr.put(o);
+                } catch (Exception ignored) {}
+            }
+        }
+        sp.edit()
+                .putString(KEY_MAPPED_KEYS, arr.toString())
+                .remove(KEY_MAPPED_KEY)
+                .remove(KEY_MAPPED_SCAN)
+                .remove(KEY_MAPPED_LABEL)
+                .remove(KEY_MAPPED_ACTION)
+                .apply();
+    }
+
+    public void upsertKeyBinding(int keyCode, int scanCode, String label, String action) {
+        List<KeyBinding> list = getKeyBindings();
+        KeyBinding next = new KeyBinding(keyCode, scanCode, label, action);
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).matches(keyCode, scanCode)) {
+                list.set(i, next);
+                setKeyBindings(list);
+                return;
+            }
+        }
+        list.add(next);
+        setKeyBindings(list);
+    }
+
+    public void updateKeyBindingAction(int index, String action) {
+        List<KeyBinding> list = getKeyBindings();
+        if (index < 0 || index >= list.size()) return;
+        KeyBinding cur = list.get(index);
+        list.set(index, new KeyBinding(cur.keyCode, cur.scanCode, cur.label, action));
+        setKeyBindings(list);
+    }
+
+    public void replaceKeyBindingKey(int index, int keyCode, int scanCode, String label) {
+        List<KeyBinding> list = getKeyBindings();
+        if (index < 0 || index >= list.size()) return;
+        KeyBinding cur = list.get(index);
+        // Remove any other duplicate binding matching the newly captured key
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (i != index && list.get(i).matches(keyCode, scanCode)) {
+                list.remove(i);
+                if (i < index) index--;
+            }
+        }
+        list.set(index, new KeyBinding(keyCode, scanCode, label, cur.action));
+        setKeyBindings(list);
+    }
+
+    public void removeKeyBinding(int index) {
+        List<KeyBinding> list = getKeyBindings();
+        if (index < 0 || index >= list.size()) return;
+        list.remove(index);
+        setKeyBindings(list);
+    }
+
+    public void clearKeyBindings() {
+        setKeyBindings(new ArrayList<>());
+    }
+
+    public boolean isHoldBackVpn() { return sp.getBoolean(KEY_HOLD_BACK_VPN, false); }
+    public void setHoldBackVpn(boolean v) { sp.edit().putBoolean(KEY_HOLD_BACK_VPN, v).apply(); }
+
+    public Set<String> getDisabledLaunchers() {
+        String raw = sp.getString(KEY_DISABLED_LAUNCHERS, "");
+        Set<String> out = new LinkedHashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                if (!s.trim().isEmpty()) out.add(s.trim());
+            }
+        }
+        return out;
+    }
+
+    public void addDisabledLaunchers(List<String> pkgs) {
+        Set<String> cur = getDisabledLaunchers();
+        cur.addAll(pkgs);
+        StringBuilder sb = new StringBuilder();
+        for (String s : cur) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        sp.edit().putString(KEY_DISABLED_LAUNCHERS, sb.toString()).apply();
+    }
+
+    public void clearDisabledLaunchers() {
+        sp.edit().remove(KEY_DISABLED_LAUNCHERS).apply();
+    }
+
+    public int getColumns() {
+        int c = sp.getInt(KEY_COLUMNS, 5);
+        return (c < 4 || c > 6) ? 5 : c;
+    }
+
+    public void setColumns(int cols) { sp.edit().putInt(KEY_COLUMNS, Math.max(4, Math.min(6, cols))).apply(); }
+
+    public boolean isMinimalMode() { return sp.getBoolean(KEY_MINIMAL_MODE, false); }
+    public void setMinimalMode(boolean minimal) { sp.edit().putBoolean(KEY_MINIMAL_MODE, minimal).apply(); }
+
+    public boolean isShowWeather() { return sp.getBoolean(KEY_SHOW_WEATHER, true); }
+    public void setShowWeather(boolean v) { sp.edit().putBoolean(KEY_SHOW_WEATHER, v).apply(); }
+
+    public boolean isShowVpn() { return sp.getBoolean(KEY_SHOW_VPN, true); }
+    public void setShowVpn(boolean v) { sp.edit().putBoolean(KEY_SHOW_VPN, v).apply(); }
+
+    public boolean isShowMusic() { return sp.getBoolean(KEY_SHOW_MUSIC, true); }
+    public void setShowMusic(boolean v) { sp.edit().putBoolean(KEY_SHOW_MUSIC, v).apply(); }
+
+    public boolean isShowRam() { return sp.getBoolean(KEY_SHOW_RAM, true); }
+    public void setShowRam(boolean v) { sp.edit().putBoolean(KEY_SHOW_RAM, v).apply(); }
+
+    public boolean isShowHints() { return sp.getBoolean(KEY_SHOW_HINTS, true); }
+    public void setShowHints(boolean v) { sp.edit().putBoolean(KEY_SHOW_HINTS, v).apply(); }
+
+    public boolean isClock24h() { return sp.getBoolean(KEY_CLOCK_24H, true); }
+    public void setClock24h(boolean v) { sp.edit().putBoolean(KEY_CLOCK_24H, v).apply(); }
+
+    public String getWeatherCity() { return sp.getString(KEY_WEATHER_CITY, ""); }
+
+    public double getWeatherLat() {
+        return Double.longBitsToDouble(sp.getLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(Double.NaN)));
+    }
+
+    public double getWeatherLon() {
+        return Double.longBitsToDouble(sp.getLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(Double.NaN)));
+    }
+
+    public void setWeatherLocation(String city, double lat, double lon) {
+        sp.edit()
+                .putString(KEY_WEATHER_CITY, city != null ? city : "")
+                .putLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(lat))
+                .putLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(lon))
+                .putLong(KEY_WEATHER_TS, 0L)
+                .apply();
+    }
+
+    public String getWeatherCache() { return sp.getString(KEY_WEATHER_CACHE, ""); }
+    public long getWeatherCacheTime() { return sp.getLong(KEY_WEATHER_TS, 0L); }
+    public void setWeatherCache(String json, long ts) {
+        sp.edit().putString(KEY_WEATHER_CACHE, json).putLong(KEY_WEATHER_TS, ts).apply();
+    }
+
+    public boolean isWeatherFahrenheit() { return sp.getBoolean(KEY_WEATHER_FAHRENHEIT, false); }
+    public void setWeatherFahrenheit(boolean f) { sp.edit().putBoolean(KEY_WEATHER_FAHRENHEIT, f).apply(); }
+
+    public String getVpnPackage() { return sp.getString(KEY_VPN_PKG, ""); }
+    public void setVpnPackage(String pkg) { sp.edit().putString(KEY_VPN_PKG, pkg != null ? pkg : "").apply(); }
+
+    public boolean isVpnOneClick() { return sp.getBoolean(KEY_VPN_ONE_CLICK, true); }
+    public void setVpnOneClick(boolean enabled) { sp.edit().putBoolean(KEY_VPN_ONE_CLICK, enabled).apply(); }
+
+    public String exportToJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("version", 3);
+            o.put(KEY_PINNED, sp.getString(KEY_PINNED, ""));
+            o.put(KEY_HIDDEN, sp.getString(KEY_HIDDEN, ""));
+            o.put(KEY_THEME, getThemeId());
+            o.put(KEY_REACTIVE_GLOW, isReactiveGlow());
+            o.put(KEY_DARK_CARDS, isDarkCards());
+            o.put(KEY_HIDE_PINNED_IN_ALL, isHidePinnedFromAll());
+            o.put(KEY_COLUMNS, getColumns());
+            o.put(KEY_MINIMAL_MODE, isMinimalMode());
+            o.put(KEY_IDLE_MINUTES, getIdleMinutes());
+            o.put(KEY_OVERSCAN_SAFE, isOverscanSafe());
+            o.put(KEY_CLICK_SOUNDS, isClickSounds());
+            o.put(KEY_LANG_MODE, getLangMode());
+            o.put(KEY_CLOCK_24H, isClock24h());
+            o.put(KEY_SHOW_VPN, isShowVpn());
+            o.put(KEY_SHOW_MUSIC, isShowMusic());
+            o.put(KEY_SHOW_WEATHER, isShowWeather());
+            o.put(KEY_SHOW_INPUTS, isShowInputs());
+            o.put(KEY_SHOW_RAM, isShowRam());
+            o.put(KEY_SHOW_HINTS, isShowHints());
+            o.put(KEY_WEATHER_CITY, getWeatherCity());
+            if (!Double.isNaN(getWeatherLat())) o.put(KEY_WEATHER_LAT, getWeatherLat());
+            if (!Double.isNaN(getWeatherLon())) o.put(KEY_WEATHER_LON, getWeatherLon());
+            o.put(KEY_WEATHER_FAHRENHEIT, isWeatherFahrenheit());
+            o.put(KEY_VPN_PKG, getVpnPackage());
+            o.put(KEY_VPN_ONE_CLICK, isVpnOneClick());
+            JSONArray keysArr = new JSONArray();
+            for (KeyBinding b : getKeyBindings()) {
+                JSONObject ko = new JSONObject();
+                ko.put("k", b.keyCode);
+                ko.put("s", b.scanCode);
+                ko.put("l", b.label);
+                ko.put("a", b.action);
+                keysArr.put(ko);
+            }
+            o.put(KEY_MAPPED_KEYS, keysArr);
+            o.put(KEY_HOLD_BACK_VPN, isHoldBackVpn());
+            return o.toString(2);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    public boolean importFromJson(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            SharedPreferences.Editor ed = sp.edit();
+            if (o.has(KEY_PINNED)) {
+                ed.putString(KEY_PINNED, o.optString(KEY_PINNED, ""));
+                ed.putBoolean(KEY_PINNED_INIT, true);
+            }
+            if (o.has(KEY_HIDDEN)) ed.putString(KEY_HIDDEN, o.optString(KEY_HIDDEN, ""));
+            if (o.has(KEY_THEME)) ed.putInt(KEY_THEME, o.optInt(KEY_THEME, 0));
+            if (o.has(KEY_REACTIVE_GLOW)) ed.putBoolean(KEY_REACTIVE_GLOW, o.optBoolean(KEY_REACTIVE_GLOW, true));
+            if (o.has(KEY_DARK_CARDS)) ed.putBoolean(KEY_DARK_CARDS, o.optBoolean(KEY_DARK_CARDS, true));
+            if (o.has(KEY_HIDE_PINNED_IN_ALL)) ed.putBoolean(KEY_HIDE_PINNED_IN_ALL, o.optBoolean(KEY_HIDE_PINNED_IN_ALL, true));
+            if (o.has(KEY_COLUMNS)) ed.putInt(KEY_COLUMNS, o.optInt(KEY_COLUMNS, 5));
+            if (o.has(KEY_MINIMAL_MODE)) ed.putBoolean(KEY_MINIMAL_MODE, o.optBoolean(KEY_MINIMAL_MODE, false));
+            if (o.has(KEY_IDLE_MINUTES)) ed.putInt(KEY_IDLE_MINUTES, o.optInt(KEY_IDLE_MINUTES, 0));
+            if (o.has(KEY_OVERSCAN_SAFE)) ed.putBoolean(KEY_OVERSCAN_SAFE, o.optBoolean(KEY_OVERSCAN_SAFE, false));
+            if (o.has(KEY_CLICK_SOUNDS)) ed.putBoolean(KEY_CLICK_SOUNDS, o.optBoolean(KEY_CLICK_SOUNDS, true));
+            if (o.has(KEY_LANG_MODE)) ed.putInt(KEY_LANG_MODE, o.optInt(KEY_LANG_MODE, 0));
+            if (o.has(KEY_CLOCK_24H)) ed.putBoolean(KEY_CLOCK_24H, o.optBoolean(KEY_CLOCK_24H, true));
+            if (o.has(KEY_SHOW_VPN)) ed.putBoolean(KEY_SHOW_VPN, o.optBoolean(KEY_SHOW_VPN, true));
+            if (o.has(KEY_SHOW_MUSIC)) ed.putBoolean(KEY_SHOW_MUSIC, o.optBoolean(KEY_SHOW_MUSIC, true));
+            if (o.has(KEY_SHOW_WEATHER)) ed.putBoolean(KEY_SHOW_WEATHER, o.optBoolean(KEY_SHOW_WEATHER, true));
+            if (o.has(KEY_SHOW_INPUTS)) ed.putBoolean(KEY_SHOW_INPUTS, o.optBoolean(KEY_SHOW_INPUTS, true));
+            if (o.has(KEY_SHOW_RAM)) ed.putBoolean(KEY_SHOW_RAM, o.optBoolean(KEY_SHOW_RAM, true));
+            if (o.has(KEY_SHOW_HINTS)) ed.putBoolean(KEY_SHOW_HINTS, o.optBoolean(KEY_SHOW_HINTS, true));
+            if (o.has(KEY_WEATHER_CITY)) ed.putString(KEY_WEATHER_CITY, o.optString(KEY_WEATHER_CITY, ""));
+            if (o.has(KEY_WEATHER_LAT)) ed.putLong(KEY_WEATHER_LAT, Double.doubleToRawLongBits(o.getDouble(KEY_WEATHER_LAT)));
+            if (o.has(KEY_WEATHER_LON)) ed.putLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(o.getDouble(KEY_WEATHER_LON)));
+            if (o.has(KEY_WEATHER_FAHRENHEIT)) ed.putBoolean(KEY_WEATHER_FAHRENHEIT, o.optBoolean(KEY_WEATHER_FAHRENHEIT, false));
+            if (o.has(KEY_VPN_PKG)) ed.putString(KEY_VPN_PKG, o.optString(KEY_VPN_PKG, ""));
+            if (o.has(KEY_VPN_ONE_CLICK)) ed.putBoolean(KEY_VPN_ONE_CLICK, o.optBoolean(KEY_VPN_ONE_CLICK, true));
+            if (o.has(KEY_MAPPED_KEYS)) {
+                JSONArray arr = o.optJSONArray(KEY_MAPPED_KEYS);
+                if (arr != null) ed.putString(KEY_MAPPED_KEYS, arr.toString());
+            } else if (o.has(KEY_MAPPED_KEY) || o.has(KEY_MAPPED_SCAN)) {
+                int lk = o.optInt(KEY_MAPPED_KEY, 0);
+                int ls = o.optInt(KEY_MAPPED_SCAN, 0);
+                if (lk > 0 || ls > 0) {
+                    JSONArray arr = new JSONArray();
+                    JSONObject ko = new JSONObject();
+                    ko.put("k", lk);
+                    ko.put("s", ls);
+                    ko.put("l", o.optString(KEY_MAPPED_LABEL, ""));
+                    ko.put("a", o.optString(KEY_MAPPED_ACTION, "vpn"));
+                    arr.put(ko);
+                    ed.putString(KEY_MAPPED_KEYS, arr.toString());
+                }
+            }
+            if (o.has(KEY_HOLD_BACK_VPN)) ed.putBoolean(KEY_HOLD_BACK_VPN, o.optBoolean(KEY_HOLD_BACK_VPN, false));
+            ed.putBoolean(KEY_SETUP_DONE, true);
+            ed.apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+}

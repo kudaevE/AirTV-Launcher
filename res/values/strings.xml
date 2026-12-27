@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AirTV Launcher</string>
+    <string name="accessibility_service_label">AirTV — быстрое переключение Happ</string>
+    <string name="accessibility_service_description">Позволяет включать и выключать Happ VPN в одно нажатие с главного экрана AirTV Launcher. В простое не потребляет ресурсов.</string>
+</resources>

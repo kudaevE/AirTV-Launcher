@@ -1,0 +1,12 @@
+build/
+dist/
+keystore/
+scripts/platform-tools/
+tv_backup.json
+*.jks
+*.keystore
+*.pass
+*.apk
+*.zip
+.DS_Store
+Thumbs.db

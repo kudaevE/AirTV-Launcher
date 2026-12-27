@@ -1,0 +1,831 @@
+package com.airtv.launcher;
+
+import android.content.Context;
+import android.content.Intent;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Unified obsidian slide-over Settings sheet with real hardware-style mini switches,
+ * remote button remapper, JSON backup/restore, RU/EN switcher, and 1-click safe rollback.
+ */
+public final class SettingsOverlay {
+
+    private static final int[] IDLE_OPTIONS = {0, 3, 5, 10};
+
+    private SettingsOverlay() {}
+
+    public static View build(Context ctx, MainActivity host) {
+        Prefs prefs = host.getPrefs();
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xBB000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setTag("slide_right");
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 18), Ui.dp(ctx, 20), Ui.dp(ctx, 18), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 450), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, FrameLayout.LayoutParams.MATCH_PARENT);
+        lp.gravity = Gravity.END;
+        lp.setMargins(0, Ui.dp(ctx, 18), Ui.dp(ctx, 18), Ui.dp(ctx, 18));
+        backdrop.addView(panel, lp);
+
+        TextView header = new TextView(ctx);
+        header.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(header, 20f);
+        header.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        header.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), 0);
+        header.setText(I18n.t("Настройки", "Settings"));
+        panel.addView(header);
+
+        TextView version = new TextView(ctx);
+        version.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(version, 12f);
+        version.setTextColor(Ui.COLOR_TEXT_MUTED);
+        version.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 2), Ui.dp(ctx, 12), Ui.dp(ctx, 12));
+        version.setText("AirTV " + SettingsBackup.CURRENT_VERSION + "  ·  Android TV 8.0+");
+        panel.addView(version);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        addSectionTitle(ctx, list, I18n.t("Экран и фон", "Display & backdrop"));
+
+        View first = addValueRow(ctx, list, false,
+                I18n.t("Темы оформления", "Themes & atmosphere"),
+                Prefs.themeName(prefs.getThemeId()) + " ›", () ->
+                        host.showOverlay(ThemeOverlay.build(ctx, host), null));
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Подсветка в цвет карточки", "Reactive focus aura"),
+                prefs.isReactiveGlow(), () -> {
+                    prefs.setReactiveGlow(!prefs.isReactiveGlow());
+                    host.applyThemeBackground();
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Единый тёмный стиль карточек", "Unified dark studio cards"),
+                prefs.isDarkCards(), () -> {
+                    prefs.setDarkCards(!prefs.isDarkCards());
+                    host.getAppRepository().trimMemory();
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Не дублировать избранное", "Hide pinned in other apps"),
+                prefs.isHidePinnedFromAll(), () -> {
+                    prefs.setHidePinnedFromAll(!prefs.isHidePinnedFromAll());
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addValueRow(ctx, list, true,
+                I18n.t("Колонок в сетке", "Grid columns"),
+                String.valueOf(prefs.getColumns()), () -> {
+                    int next = prefs.getColumns() == 6 ? 4 : prefs.getColumns() + 1;
+                    prefs.setColumns(next);
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Минималистичный режим", "Minimal mode"),
+                prefs.isMinimalMode(), () -> {
+                    prefs.setMinimalMode(!prefs.isMinimalMode());
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addValueRow(ctx, list, true,
+                I18n.t("Отступы краёв (Overscan)", "Overscan margins"),
+                prefs.isOverscanSafe() ? I18n.t("Увеличенные", "Large") : I18n.t("Стандарт", "Standard"), () -> {
+                    prefs.setOverscanSafe(!prefs.isOverscanSafe());
+                    host.applyShellPadding();
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        int idleMin = prefs.getIdleMinutes();
+        addValueRow(ctx, list, true,
+                I18n.t("Ночные часы (OLED)", "OLED night clock"),
+                idleMin == 0 ? I18n.t("Выкл", "Off") : idleMin + I18n.t(" мин", " min"), () -> {
+                    int idx = 0;
+                    for (int i = 0; i < IDLE_OPTIONS.length; i++) {
+                        if (IDLE_OPTIONS[i] == idleMin) { idx = i; break; }
+                    }
+                    prefs.setIdleMinutes(IDLE_OPTIONS[(idx + 1) % IDLE_OPTIONS.length]);
+                    host.resetIdleTimer();
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Звук навигации", "Navigation click sound"),
+                prefs.isClickSounds(), () -> {
+                    prefs.setClickSounds(!prefs.isClickSounds());
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addValueRow(ctx, list, true,
+                I18n.t("Формат часов", "Clock format"),
+                prefs.isClock24h() ? "24h" : "12h", () -> {
+                    prefs.setClock24h(!prefs.isClock24h());
+                    host.updateClock();
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addSectionTitle(ctx, list, I18n.t("Верхняя панель", "Top utility rail"));
+
+        addToggleRow(ctx, list, false, "Happ / VPN", prefs.isShowVpn(), () -> {
+            prefs.setShowVpn(!prefs.isShowVpn());
+            host.rebuildTopModules();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addToggleRow(ctx, list, true, I18n.t("Мини-плеер (при фоновой музыке)", "Mini-player (when audio plays)"), prefs.isShowMusic(), () -> {
+            prefs.setShowMusic(!prefs.isShowMusic());
+            host.rebuildTopModules();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addToggleRow(ctx, list, true, I18n.t("Погода", "Weather"), prefs.isShowWeather(), () -> {
+            prefs.setShowWeather(!prefs.isShowWeather());
+            host.rebuildTopModules();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addToggleRow(ctx, list, true, I18n.t("Входы HDMI", "HDMI inputs"), prefs.isShowInputs(), () -> {
+            prefs.setShowInputs(!prefs.isShowInputs());
+            host.rebuildTopModules();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addToggleRow(ctx, list, true, I18n.t("Память ОЗУ", "RAM monitor"), prefs.isShowRam(), () -> {
+            prefs.setShowRam(!prefs.isShowRam());
+            host.rebuildTopModules();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addToggleRow(ctx, list, true, I18n.t("Подсказки пульта", "Remote hints"), prefs.isShowHints(), () -> {
+            prefs.setShowHints(!prefs.isShowHints());
+            host.updateHintsVisibility();
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        addSectionTitle(ctx, list, I18n.t("Пульт, язык и система", "Remote, language & system"));
+
+        List<Prefs.KeyBinding> keyBindings = prefs.getKeyBindings();
+        String mappedBadge;
+        if (keyBindings.size() == 1) {
+            mappedBadge = keyBindings.get(0).displayLabel();
+        } else if (keyBindings.size() > 1) {
+            int n = keyBindings.size();
+            mappedBadge = I18n.isRu()
+                    ? n + ((n >= 2 && n <= 4) ? " кнопки" : " кнопок")
+                    : n + " keys";
+        } else if (prefs.isHoldBackVpn()) {
+            mappedBadge = I18n.t("Назад (удерж.)", "Hold Back");
+        } else {
+            mappedBadge = I18n.t("Не заданы", "None");
+        }
+        addValueRow(ctx, list, false,
+                I18n.t("Кнопки пульта", "Remote hotkeys"),
+                mappedBadge + " ›",
+                () -> host.showOverlay(buildKeyMapperOverlay(ctx, host), null));
+
+        String[] langLabels = {I18n.t("Авто", "Auto"), "Русский", "English"};
+        addValueRow(ctx, list, true, I18n.t("Язык / Language", "Language / Язык"),
+                langLabels[prefs.getLangMode()], () -> {
+                    prefs.setLangMode((prefs.getLangMode() + 1) % 3);
+                    I18n.apply(prefs);
+                    host.rebuildTopModules();
+                    host.updateClock();
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addValueRow(ctx, list, true, I18n.t("Настройка Happ / VPN", "Happ / VPN settings"), "›", () ->
+                host.getVpnModule().openVpnMenu(ctx, host, null));
+
+        addValueRow(ctx, list, true, I18n.t("Город для погоды", "Weather city"), "›", () ->
+                host.getWeatherModule().openOverlay(ctx, host, null));
+
+        Set<String> hidden = prefs.getHiddenPackages();
+        addValueRow(ctx, list, true, I18n.t("Скрытые приложения", "Hidden apps"),
+                String.valueOf(hidden.size()), () ->
+                        host.showOverlay(buildHiddenAppsOverlay(ctx, host), null));
+
+        addValueRow(ctx, list, true, I18n.t("Сохранить резервную копию", "Export settings JSON"), "JSON", () -> {
+            String msg = SettingsBackup.exportSettings(ctx, prefs);
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        });
+
+        addValueRow(ctx, list, true, I18n.t("Восстановить из копии", "Import settings JSON"), "JSON", () -> {
+            if (SettingsBackup.importSettings(ctx, prefs)) {
+                I18n.apply(prefs);
+                host.reloadKeyBindings();
+                host.applyShellPadding();
+                host.applyThemeBackground();
+                host.rebuildTopModules();
+                host.rebuildAppSections(null);
+                Toast.makeText(ctx, I18n.t("Настройки восстановлены", "Settings restored"), Toast.LENGTH_SHORT).show();
+                host.dismissOverlay();
+            } else {
+                Toast.makeText(ctx, I18n.t("Файл airtv-backup.json не найден", "airtv-backup.json not found"),
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        addValueRow(ctx, list, true, I18n.t("Проверить обновления", "Check for updates"),
+                "v" + SettingsBackup.CURRENT_VERSION, () ->
+                        SettingsBackup.checkUpdatesAsync(msg ->
+                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()));
+
+        addValueRow(ctx, list, true, I18n.t("Мастер быстрой настройки", "Setup wizard"), "›", () ->
+                host.showOverlay(SetupOverlay.buildWizard(ctx, host), null));
+
+        addValueRow(ctx, list, true, I18n.t("Откат и удаление AirTV", "Rollback & uninstall AirTV"), "›", () ->
+                host.showOverlay(SetupOverlay.buildRollbackOverlay(ctx, host), null));
+
+        first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildKeyMapperOverlay(Context ctx, MainActivity host) {
+        Prefs prefs = host.getPrefs();
+        HappToggleService.setCaptureListener(null);
+        host.setActivityKeyCapture(null);
+
+        boolean svcOn = HappToggleService.isServiceEnabled(ctx);
+        List<Prefs.KeyBinding> bindings = prefs.getKeyBindings();
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 22), Ui.dp(ctx, 18), Ui.dp(ctx, 22), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 560), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        int maxPanelH = Math.min(Ui.dp(ctx, 456), Ui.screenHeightPx(ctx) - Ui.dp(ctx, 40));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, bindings.size() >= 3 ? maxPanelH : FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 19f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setPadding(Ui.dp(ctx, 8), 0, Ui.dp(ctx, 8), 0);
+        title.setText(I18n.t("Кнопки пульта", "Remote hotkeys"));
+        panel.addView(title);
+
+        // Live service status indicator
+        LinearLayout statusRow = new LinearLayout(ctx);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 6), Ui.dp(ctx, 8), Ui.dp(ctx, 10));
+        View dot = new View(ctx);
+        dot.setBackground(Ui.createDotDrawable(svcOn ? Ui.COLOR_ACCENT_GREEN : Ui.COLOR_ACCENT_AMBER));
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 7), Ui.dp(ctx, 7));
+        dLp.rightMargin = Ui.dp(ctx, 8);
+        statusRow.addView(dot, dLp);
+
+        TextView statusTv = new TextView(ctx);
+        statusTv.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(statusTv, 12.2f);
+        statusTv.setTextColor(svcOn ? Ui.COLOR_ACCENT_GREEN : Ui.COLOR_ACCENT_AMBER);
+        statusTv.setText(svcOn
+                ? I18n.t("Служба кнопок активна — можно назначить сколько угодно клавиш пульта",
+                        "Key service active — map as many remote buttons as you want")
+                : I18n.t("Служба кнопок выключена — для Netflix/Prime включите службу ниже",
+                        "Key service off — enable below to capture Netflix/Prime & work globally"));
+        statusRow.addView(statusTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(statusRow);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, bindings.size() >= 3
+                ? new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View firstFocus = null;
+
+        // 1. Enable key-intercept service in 1 click if disabled
+        if (!svcOn) {
+            firstFocus = addValueRow(ctx, list, false,
+                    I18n.t("Включить службу кнопок (в 1 клик)", "Enable key service (1-click)"),
+                    I18n.t("Через ТВ", "Local ADB"), () -> {
+                        Toast.makeText(ctx, I18n.t("Включаем службу кнопок...", "Enabling key service..."),
+                                Toast.LENGTH_SHORT).show();
+                        LocalAdb.enableKeyServiceAsync(ctx, res -> {
+                            Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show();
+                            host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+                        });
+                    });
+
+            addValueRow(ctx, list, true,
+                    I18n.t("Открыть «Специальные возможности»", "Open Accessibility settings"),
+                    I18n.t("Вручную ›", "Manual ›"), () -> {
+                        try {
+                            Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            ctx.startActivity(i);
+                        } catch (Exception ignored) {}
+                    });
+        }
+
+        // 2. "+ Add remote button" -> captures button then immediately opens Action Picker
+        if (!svcOn) Ui.addHairlineDivider(ctx, list);
+        LinearLayout addRow = new LinearLayout(ctx);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+        addRow.setGravity(Gravity.CENTER_VERTICAL);
+        addRow.setFocusable(true);
+        addRow.setFocusableInTouchMode(true);
+        addRow.setClickable(true);
+        addRow.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        addRow.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView addTitle = new TextView(ctx);
+        addTitle.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(addTitle, 14f);
+        addTitle.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        addTitle.setDuplicateParentStateEnabled(true);
+        addTitle.setText(I18n.t("+ Добавить кнопку пульта", "+ Add remote button"));
+        addRow.addView(addTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView addVal = new TextView(ctx);
+        addVal.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(addVal, 13f);
+        addVal.setTextColor(Ui.createInvertedSubtextColors());
+        addVal.setDuplicateParentStateEnabled(true);
+        addVal.setText(I18n.t("Нажмите OK", "Press OK"));
+        addRow.addView(addVal);
+
+        addRow.setOnClickListener(v -> {
+            addTitle.setText(I18n.t("Нажмите любую кнопку на пульте...", "Press any remote button now..."));
+            addVal.setText(I18n.t("Жду...", "Listening"));
+            final AtomicBoolean done = new AtomicBoolean(false);
+            HappToggleService.KeyCaptureListener listener = (kc, sc, lbl) -> {
+                if (!done.compareAndSet(false, true)) return;
+                HappToggleService.setCaptureListener(null);
+                host.setActivityKeyCapture(null);
+                host.showOverlay(buildActionPickerOverlay(ctx, host, -1, kc, sc, lbl), null);
+            };
+            HappToggleService.setCaptureListener(listener);
+            host.setActivityKeyCapture(listener);
+        });
+        list.addView(addRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        if (firstFocus == null) firstFocus = addRow;
+
+        // 3. List of all currently mapped buttons
+        if (!bindings.isEmpty()) {
+            addSectionTitle(ctx, list, I18n.t("Назначенные кнопки  ·  ", "Mapped buttons  ·  ") + bindings.size());
+            for (int i = 0; i < bindings.size(); i++) {
+                final int idx = i;
+                Prefs.KeyBinding b = bindings.get(i);
+                addValueRow(ctx, list, i > 0,
+                        b.displayLabel(),
+                        "→ " + describeMappedAction(host, b.action) + " ›", () -> {
+                            HappToggleService.setCaptureListener(null);
+                            host.setActivityKeyCapture(null);
+                            host.showOverlay(buildEditBindingOverlay(ctx, host, idx), null);
+                        });
+            }
+        }
+
+        // 4. Universal Hold-Back -> Happ VPN toggle
+        addSectionTitle(ctx, list, I18n.t("Дополнительно", "Extra"));
+        addToggleRow(ctx, list, false,
+                I18n.t("Удержание «Назад» → Happ VPN", "Hold Back → Happ VPN"),
+                prefs.isHoldBackVpn(), () -> {
+                    prefs.setHoldBackVpn(!prefs.isHoldBackVpn());
+                    host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+                });
+
+        if (bindings.size() >= 2) {
+            addValueRow(ctx, list, true, I18n.t("Очистить все кнопки", "Clear all buttons"), "", () -> {
+                prefs.clearKeyBindings();
+                host.reloadKeyBindings();
+                host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+            });
+        }
+
+        addValueRow(ctx, list, true, I18n.t("Назад", "Back"), "", () -> {
+            HappToggleService.setCaptureListener(null);
+            host.setActivityKeyCapture(null);
+            host.showOverlay(build(ctx, host), null);
+        });
+
+        final View f = firstFocus;
+        f.post(f::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildEditBindingOverlay(Context ctx, MainActivity host, int index) {
+        Prefs prefs = host.getPrefs();
+        List<Prefs.KeyBinding> list = prefs.getKeyBindings();
+        if (index < 0 || index >= list.size()) {
+            return buildKeyMapperOverlay(ctx, host);
+        }
+        Prefs.KeyBinding b = list.get(index);
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 22), Ui.dp(ctx, 18), Ui.dp(ctx, 22), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 480), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 18.5f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), 0);
+        title.setText(I18n.t("Кнопка: ", "Button: ") + b.displayLabel());
+        panel.addView(title);
+
+        TextView sub = new TextView(ctx);
+        sub.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(sub, 12.8f);
+        sub.setTextColor(Ui.COLOR_TEXT_SECONDARY);
+        sub.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 3), Ui.dp(ctx, 12), Ui.dp(ctx, 12));
+        sub.setText("→ " + describeMappedAction(host, b.action));
+        panel.addView(sub);
+
+        View first = addValueRow(ctx, panel, false,
+                I18n.t("Изменить действие", "Change action"),
+                describeMappedAction(host, b.action) + " ›", () ->
+                        host.showOverlay(buildActionPickerOverlay(ctx, host, index, b.keyCode, b.scanCode, b.displayLabel()), null));
+
+        // Re-capture just this slot's button inline
+        Ui.addHairlineDivider(ctx, panel);
+        LinearLayout remapRow = new LinearLayout(ctx);
+        remapRow.setOrientation(LinearLayout.HORIZONTAL);
+        remapRow.setGravity(Gravity.CENTER_VERTICAL);
+        remapRow.setFocusable(true);
+        remapRow.setFocusableInTouchMode(true);
+        remapRow.setClickable(true);
+        remapRow.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        remapRow.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView remapTitle = new TextView(ctx);
+        remapTitle.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(remapTitle, 14f);
+        remapTitle.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        remapTitle.setDuplicateParentStateEnabled(true);
+        remapTitle.setText(I18n.t("Перезаписать кнопку", "Reassign button"));
+        remapRow.addView(remapTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView remapVal = new TextView(ctx);
+        remapVal.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(remapVal, 13f);
+        remapVal.setTextColor(Ui.createInvertedSubtextColors());
+        remapVal.setDuplicateParentStateEnabled(true);
+        remapVal.setText(b.displayLabel());
+        remapRow.addView(remapVal);
+
+        remapRow.setOnClickListener(v -> {
+            remapTitle.setText(I18n.t("Нажмите новую кнопку...", "Press new button..."));
+            remapVal.setText(I18n.t("Жду...", "Listening"));
+            final AtomicBoolean done = new AtomicBoolean(false);
+            HappToggleService.KeyCaptureListener listener = (kc, sc, lbl) -> {
+                if (!done.compareAndSet(false, true)) return;
+                HappToggleService.setCaptureListener(null);
+                host.setActivityKeyCapture(null);
+                prefs.replaceKeyBindingKey(index, kc, sc, lbl);
+                host.reloadKeyBindings();
+                Toast.makeText(ctx, I18n.t("Обновлена кнопка: ", "Updated button: ") + lbl, Toast.LENGTH_SHORT).show();
+                host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+            };
+            HappToggleService.setCaptureListener(listener);
+            host.setActivityKeyCapture(listener);
+        });
+        panel.addView(remapRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addValueRow(ctx, panel, true,
+                I18n.t("Удалить эту кнопку", "Remove this button"), "", () -> {
+                    prefs.removeKeyBinding(index);
+                    host.reloadKeyBindings();
+                    host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+                });
+
+        addValueRow(ctx, panel, true, I18n.t("Назад", "Back"), "", () -> {
+            HappToggleService.setCaptureListener(null);
+            host.setActivityKeyCapture(null);
+            host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+        });
+
+        first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildActionPickerOverlay(Context ctx, MainActivity host,
+                                                 int editIndex, int kc, int sc, String keyLabel) {
+        Prefs prefs = host.getPrefs();
+        String curAction = "";
+        if (editIndex >= 0) {
+            List<Prefs.KeyBinding> list = prefs.getKeyBindings();
+            if (editIndex < list.size()) curAction = list.get(editIndex).action;
+        }
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 18), Ui.dp(ctx, 20), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 500), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(panelW, Ui.dp(ctx, 420));
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 18f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), Ui.dp(ctx, 8));
+        title.setText(I18n.t("Действие для ", "Action for ") + "«" + keyLabel + "»");
+        panel.addView(title);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final String finalCur = curAction;
+        java.util.function.Consumer<String> commit = chosen -> {
+            if (editIndex >= 0) {
+                prefs.updateKeyBindingAction(editIndex, chosen);
+            } else {
+                prefs.upsertKeyBinding(kc, sc, keyLabel, chosen);
+            }
+            host.reloadKeyBindings();
+            Toast.makeText(ctx, keyLabel + " → " + describeMappedAction(host, chosen), Toast.LENGTH_SHORT).show();
+            host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+        };
+
+        addSectionTitle(ctx, list, I18n.t("Быстрые действия", "Quick actions"));
+        View first = addValueRow(ctx, list, false,
+                I18n.t("Happ VPN (тихо вкл / выкл)", "Happ VPN (silent toggle)"),
+                "vpn".equals(finalCur) ? "✓" : "", () -> commit.accept("vpn"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Домой (AirTV Launcher)", "Home (AirTV Launcher)"),
+                "home".equals(finalCur) ? "✓" : "", () -> commit.accept("home"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Входы HDMI", "HDMI inputs"),
+                "inputs".equals(finalCur) ? "✓" : "", () -> commit.accept("inputs"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Темы оформления", "Themes & atmosphere"),
+                "themes".equals(finalCur) ? "✓" : "", () -> commit.accept("themes"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Настройки AirTV", "AirTV Settings"),
+                "settings".equals(finalCur) ? "✓" : "", () -> commit.accept("settings"));
+
+        addSectionTitle(ctx, list, I18n.t("Музыка (Яндекс Музыка / любой плеер)", "Music & media controls"));
+        addValueRow(ctx, list, false,
+                I18n.t("Открыть Яндекс Музыку", "Open Yandex Music"),
+                "yandex_music".equals(finalCur) ? "✓" : "", () -> commit.accept("yandex_music"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Музыка: Пауза / Плей", "Music: Play / Pause"),
+                "media_play_pause".equals(finalCur) ? "✓" : "", () -> commit.accept("media_play_pause"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Музыка: Следующий трек", "Music: Next track"),
+                "media_next".equals(finalCur) ? "✓" : "", () -> commit.accept("media_next"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Музыка: Предыдущий трек", "Music: Previous track"),
+                "media_prev".equals(finalCur) ? "✓" : "", () -> commit.accept("media_prev"));
+
+        addSectionTitle(ctx, list, I18n.t("Открыть приложение", "Launch app"));
+        List<AppModel> apps = host.getAppRepository().getCachedApps();
+        for (int i = 0; i < apps.size(); i++) {
+            AppModel a = apps.get(i);
+            addValueRow(ctx, list, i > 0, a.label, a.packageName.equals(finalCur) ? "✓" : "",
+                    () -> commit.accept(a.packageName));
+        }
+
+        addValueRow(ctx, list, true, I18n.t("Отмена", "Cancel"), "", () ->
+                host.showOverlay(buildKeyMapperOverlay(ctx, host), null));
+
+        first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static String describeMappedAction(MainActivity host, String action) {
+        if (action == null || action.isEmpty() || "vpn".equals(action)) {
+            return I18n.t("Happ VPN (тихо)", "Happ VPN (silent)");
+        }
+        if ("home".equals(action)) return I18n.t("Домой (AirTV)", "Home (AirTV)");
+        if ("inputs".equals(action)) return I18n.t("Входы HDMI", "HDMI inputs");
+        if ("themes".equals(action)) return I18n.t("Темы оформления", "Themes");
+        if ("settings".equals(action)) return I18n.t("Настройки AirTV", "Settings");
+        if ("yandex_music".equals(action)) return I18n.t("Яндекс Музыка", "Yandex Music");
+        if ("media_play_pause".equals(action)) return I18n.t("Музыка: Пауза / Плей", "Play / Pause");
+        if ("media_next".equals(action)) return I18n.t("Следующий трек", "Next track");
+        if ("media_prev".equals(action)) return I18n.t("Предыдущий трек", "Prev track");
+        if ("music_overlay".equals(action)) return I18n.t("Плеер", "Player");
+        for (AppModel a : host.getAppRepository().getCachedApps()) {
+            if (action.equals(a.packageName)) return a.label;
+        }
+        return action;
+    }
+
+    private static View buildHiddenAppsOverlay(Context ctx, MainActivity host) {
+        Prefs prefs = host.getPrefs();
+        Set<String> hidden = prefs.getHiddenPackages();
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 20), Ui.dp(ctx, 20), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 460), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(panelW, Ui.dp(ctx, 380));
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 18.5f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), Ui.dp(ctx, 12));
+        title.setText(I18n.t("Скрытые приложения", "Hidden apps"));
+        panel.addView(title);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View firstFocus = null;
+        List<AppModel> hiddenModels = new ArrayList<>();
+        for (AppModel a : host.getAppRepository().getCachedApps()) {
+            if (hidden.contains(a.packageName)) hiddenModels.add(a);
+        }
+
+        if (hiddenModels.isEmpty()) {
+            TextView empty = new TextView(ctx);
+            empty.setTextColor(Ui.COLOR_TEXT_SECONDARY);
+            Ui.setTextSizeU(empty, 14f);
+            empty.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 6), Ui.dp(ctx, 12), Ui.dp(ctx, 14));
+            empty.setText(I18n.t("Нет скрытых приложений", "No hidden apps"));
+            list.addView(empty);
+        } else {
+            for (int i = 0; i < hiddenModels.size(); i++) {
+                AppModel a = hiddenModels.get(i);
+                View r = addValueRow(ctx, list, i > 0, a.label, I18n.t("Вернуть", "Restore"), () -> {
+                    prefs.setHidden(a.packageName, false);
+                    host.rebuildAppSections(null);
+                    host.showOverlay(buildHiddenAppsOverlay(ctx, host), null);
+                });
+                if (firstFocus == null) firstFocus = r;
+            }
+        }
+
+        View backBtn = addValueRow(ctx, list, !hiddenModels.isEmpty(), I18n.t("Назад", "Back"), "", () ->
+                host.showOverlay(build(ctx, host), null));
+        if (firstFocus == null) firstFocus = backBtn;
+        firstFocus.post(firstFocus::requestFocus);
+        return backdrop;
+    }
+
+    private static void addSectionTitle(Context ctx, LinearLayout parent, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(tv, 11.5f);
+        tv.setTextColor(Ui.COLOR_TEXT_MUTED);
+        tv.setText(text);
+        tv.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 6));
+        parent.addView(tv);
+    }
+
+    private static View addToggleRow(Context ctx, LinearLayout parent, boolean divider,
+                                     String title, boolean checked, Runnable action) {
+        if (divider) Ui.addHairlineDivider(ctx, parent);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        row.setClickable(true);
+        row.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        row.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView t = new TextView(ctx);
+        t.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(t, 14f);
+        t.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        t.setDuplicateParentStateEnabled(true);
+        t.setText(title);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Ui.MiniSwitchView sw = new Ui.MiniSwitchView(ctx, checked);
+        row.addView(sw);
+
+        row.setOnClickListener(v -> action.run());
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private static View addValueRow(Context ctx, LinearLayout parent, boolean divider,
+                                    String title, String value, Runnable action) {
+        if (divider) Ui.addHairlineDivider(ctx, parent);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        row.setClickable(true);
+        row.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        row.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView t = new TextView(ctx);
+        t.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(t, 14f);
+        t.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        t.setDuplicateParentStateEnabled(true);
+        t.setText(title);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (value != null && !value.isEmpty()) {
+            TextView v = new TextView(ctx);
+            v.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(v, 13f);
+            v.setTextColor(Ui.createInvertedSubtextColors());
+            v.setDuplicateParentStateEnabled(true);
+            v.setText(value);
+            row.addView(v);
+        }
+
+        row.setOnClickListener(v -> action.run());
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+}
