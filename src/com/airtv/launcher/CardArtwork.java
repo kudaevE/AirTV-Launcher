@@ -68,7 +68,81 @@ public final class CardArtwork {
         if (p.contains("mediaexplorer") || p.contains("videoplayer")) {
             return drawMediaPlayerCard(w, h);
         }
+        // Top-15 popular CIS & global Android TV studio cards
+        if (p.contains(".ivi.") || p.equals("ru.ivi.client")) {
+            return drawWordmarkCard(w, h, "ivi", 0xFF210E18, 0xFF0C070B, 0x38EA003D, 0xFFEA003D, 0.34f);
+        }
+        if (p.contains("okko") || p.equals("ru.more.play")) {
+            return drawWordmarkCard(w, h, "Okko", 0xFF1A1128, 0xFF0A0810, 0x367C3AED, 0xFF8B5CF6, 0.28f);
+        }
+        if (p.contains("rt.video") || p.contains("wink")) {
+            return drawWordmarkCard(w, h, "Wink", 0xFF22140C, 0xFF0C0907, 0x36FF6B00, 0xFFFF6B00, 0.28f);
+        }
+        if (p.contains("mtstv") || p.contains("kion")) {
+            return drawWordmarkCard(w, h, "KION", 0xFF220E12, 0xFF0C0809, 0x36E11D48, 0xFFE11D48, 0.28f);
+        }
+        if (p.contains("rutube")) {
+            return drawWordmarkCard(w, h, "RUTUBE", 0xFF0E1A22, 0xFF070B10, 0x300284C7, 0xFF38BDF8, 0.22f);
+        }
+        if (p.contains("tnt_premier") || p.contains(".premier")) {
+            return drawWordmarkCard(w, h, "PREMIER", 0xFF1F1A0D, 0xFF0B0A07, 0x34FACC15, 0xFFFACC15, 0.21f);
+        }
+        if (p.equals("ru.start.android") || p.contains("ru.start")) {
+            return drawWordmarkCard(w, h, "START", 0xFF210F12, 0xFF0B0809, 0x34EF4444, 0xFFEF4444, 0.25f);
+        }
+        if (p.contains("plexapp")) {
+            return drawWordmarkCard(w, h, "plex", 0xFF20180B, 0xFF0C0A07, 0x36E5A00D, 0xFFE5A00D, 0.30f);
+        }
+        if (p.contains("jellyfin")) {
+            return drawWordmarkCard(w, h, "Jellyfin", 0xFF141526, 0xFF090A12, 0x34818CF8, 0xFF818CF8, 0.24f);
+        }
+        if (p.contains("xbmc.kodi")) {
+            return drawWordmarkCard(w, h, "KODI", 0xFF0E1B24, 0xFF070C10, 0x340EA5E9, 0xFF38BDF8, 0.27f);
+        }
+        if (p.contains("videolan.vlc")) {
+            return drawWordmarkCard(w, h, "VLC", 0xFF24140B, 0xFF0C0907, 0x38F97316, 0xFFF97316, 0.29f);
+        }
+        if (p.contains("tvplayer.tv") || p.contains("tivimate")) {
+            return drawWordmarkCard(w, h, "TiviMate", 0xFF0F1B24, 0xFF080C10, 0x3038BDF8, 0xFF38BDF8, 0.22f);
+        }
+        if (p.contains("ottnavigator")) {
+            return drawWordmarkCard(w, h, "OTT Nav", 0xFF101D1B, 0xFF080D0C, 0x3014B8A6, 0xFF2DD4BF, 0.22f);
+        }
+        if (p.contains("vk.store") || p.contains("rustore")) {
+            return drawWordmarkCard(w, h, "RuStore", 0xFF0E1826, 0xFF070B12, 0x342563EB, 0xFF3B82F6, 0.23f);
+        }
+        if (p.contains("amnezia")) {
+            return drawWordmarkCard(w, h, "Amnezia", 0xFF1D150D, 0xFF0B0907, 0x34F59E0B, 0xFFF59E0B, 0.22f);
+        }
+        if (p.contains("byedpi")) {
+            return drawWordmarkCard(w, h, "ByeDPI", 0xFF111C18, 0xFF080C0B, 0x3010B981, 0xFF34D399, 0.23f);
+        }
+        if (p.contains("wireguard") || p.contains("v2ray") || p.contains("hiddify") || p.contains("nekobox")) {
+            String tag = p.contains("wireguard") ? "WireGuard" : (p.contains("hiddify") ? "Hiddify" : (p.contains("nekobox") ? "NekoBox" : "v2rayNG"));
+            return drawWordmarkCard(w, h, tag, 0xFF121822, 0xFF080B10, 0x3038BDF8, 0xFF38BDF8, 0.20f);
+        }
         return null;
+    }
+
+    private static StyledResult drawWordmarkCard(int w, int h, String word, int topRgb, int botRgb,
+                                                 int spotCol, int accentCol, float sizeFrac) {
+        Bitmap bmp = newCardSurface(w, h, topRgb, botRgb, spotCol);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setTypeface(Ui.FONT_MEDIUM);
+        p.setTextSize(h * sizeFrac);
+        p.setColor(0xFFF5F5F7);
+        p.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText(word, w * 0.5f, h * 0.5f - (fm.ascent + fm.descent) * 0.5f, p);
+
+        // Subtle signature accent underline bar
+        float barW = w * 0.14f;
+        float barH = Math.max(2f, h * 0.025f);
+        p.setColor(accentCol);
+        c.drawRoundRect(new RectF(w * 0.5f - barW * 0.5f, h * 0.74f, w * 0.5f + barW * 0.5f, h * 0.74f + barH),
+                barH, barH, p);
+        return new StyledResult(bmp, accentCol);
     }
 
     /**

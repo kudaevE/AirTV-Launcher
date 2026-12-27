@@ -250,6 +250,13 @@ public final class VpnModule implements ModuleRegistry.TopModule {
             String low = (app.packageName + " " + app.label).toLowerCase(Locale.ROOT);
             if (low.contains("happ")) return app.packageName;
         }
+        // Fallback auto-detection for popular Android TV VPN / DPI clients
+        for (AppModel app : repo.getCachedApps()) {
+            String low = (app.packageName + " " + app.label).toLowerCase(Locale.ROOT);
+            for (String kw : KNOWN_VPN_KEYWORDS) {
+                if (low.contains(kw)) return app.packageName;
+            }
+        }
         return "";
     }
 
@@ -418,6 +425,22 @@ public final class VpnModule implements ModuleRegistry.TopModule {
             }
         });
         if (firstBtn == null) firstBtn = oneClickBtn;
+
+        addMenuRow(ctx, panel,
+                I18n.t("Проверить текущий IP и страну", "Check current IP & country"),
+                I18n.t("Показывает внешний IP-адрес ТВ", "Check live external IP location"),
+                () -> {
+                    Toast.makeText(ctx, I18n.t("Проверяем IP...", "Checking IP..."), Toast.LENGTH_SHORT).show();
+                    host.getWeatherService().detectCityAsync(list -> {
+                        if (list == null || list.isEmpty()) {
+                            Toast.makeText(ctx, I18n.t("Нет ответа от сети", "Network error"), Toast.LENGTH_SHORT).show();
+                        } else {
+                            WeatherService.CityResult r = list.get(0);
+                            status.setText((vpnActive ? "● Подключён  ·  " : "○ Отключён  ·  ")
+                                    + r.name + (r.subtitle.isEmpty() ? "" : ", " + r.subtitle));
+                        }
+                    });
+                });
 
         addMenuRow(ctx, panel,
                 "Выбрать другое VPN-приложение",

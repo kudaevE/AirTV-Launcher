@@ -106,6 +106,52 @@ public final class WeatherOverlay {
             header.addView(tempTv);
         }
 
+        // Hourly forecast strip for next 18 hours
+        if (data != null && data.hours != null && !data.hours.isEmpty()) {
+            LinearLayout hourRow = new LinearLayout(ctx);
+            hourRow.setOrientation(LinearLayout.HORIZONTAL);
+            hourRow.setGravity(Gravity.CENTER_VERTICAL);
+            hourRow.setBackground(Ui.createPanelBackground(ctx, 12));
+            hourRow.setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 9), Ui.dp(ctx, 8), Ui.dp(ctx, 9));
+            LinearLayout.LayoutParams hrLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hrLp.topMargin = Ui.dp(ctx, 14);
+            panel.addView(hourRow, hrLp);
+
+            for (WeatherService.HourForecast hf : data.hours) {
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setGravity(Gravity.CENTER_HORIZONTAL);
+                hourRow.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView hTv = new TextView(ctx);
+                hTv.setTypeface(Ui.FONT_REGULAR);
+                Ui.setTextSizeU(hTv, 11f);
+                hTv.setGravity(Gravity.CENTER);
+                hTv.setFontFeatureSettings("tnum");
+                hTv.setTextColor(Ui.COLOR_TEXT_MUTED);
+                hTv.setText(hf.hourLabel);
+                col.addView(hTv, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+                Ui.GlyphView hIc = new Ui.GlyphView(ctx, WeatherService.iconForWmoCode(hf.code), Ui.COLOR_TEXT_SECONDARY);
+                LinearLayout.LayoutParams hiLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 19), Ui.dp(ctx, 19));
+                hiLp.topMargin = Ui.dp(ctx, 4);
+                hiLp.bottomMargin = Ui.dp(ctx, 4);
+                col.addView(hIc, hiLp);
+
+                TextView tTv = new TextView(ctx);
+                tTv.setTypeface(Ui.FONT_MEDIUM);
+                Ui.setTextSizeU(tTv, 12.8f);
+                tTv.setGravity(Gravity.CENTER);
+                tTv.setFontFeatureSettings("tnum");
+                tTv.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+                tTv.setText(signTemp(WeatherService.formatTemp(hf.tempC, f)) + "°");
+                col.addView(tTv, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+        }
+
         // Apple Weather-style borderless 5-day forecast with proportional temperature range bars
         if (data != null && data.days != null && !data.days.isEmpty()) {
             int globalMin = Integer.MAX_VALUE;
@@ -120,8 +166,8 @@ public final class WeatherOverlay {
             daysCol.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams dcLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            dcLp.topMargin = Ui.dp(ctx, 18);
-            dcLp.bottomMargin = Ui.dp(ctx, 18);
+            dcLp.topMargin = Ui.dp(ctx, 12);
+            dcLp.bottomMargin = Ui.dp(ctx, 14);
             panel.addView(daysCol, dcLp);
 
             for (int i = 0; i < data.days.size(); i++) {
@@ -292,8 +338,33 @@ public final class WeatherOverlay {
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        populateCityList(ctx, list, Arrays.asList(WeatherService.PRESET_CITIES), onPicked);
-        searchInput.post(searchInput::requestFocus);
+        // 1-click IP auto-detect row right above presets (zero typing needed!)
+        View autoRow = makeSheetCityRow(ctx,
+                I18n.t("Определить город по IP автоматически", "Auto-detect city by IP"),
+                I18n.t("1 клик", "1-click"), () -> {
+                    Toast.makeText(ctx, I18n.t("Определяем город...", "Detecting location..."),
+                            Toast.LENGTH_SHORT).show();
+                    service.detectCityAsync(results -> {
+                        if (results == null || results.isEmpty()) {
+                            Toast.makeText(ctx, I18n.t("Не удалось определить по IP", "Auto-detect failed"),
+                                    Toast.LENGTH_SHORT).show();
+                        } else {
+                            onPicked.onCityChosen(results.get(0));
+                        }
+                    });
+                });
+        list.addView(autoRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        Ui.addHairlineDivider(ctx, list);
+
+        for (int i = 0; i < WeatherService.PRESET_CITIES.length; i++) {
+            if (i > 0) Ui.addHairlineDivider(ctx, list);
+            WeatherService.CityResult c = WeatherService.PRESET_CITIES[i];
+            View row = makeSheetCityRow(ctx, c.name, c.subtitle, () -> onPicked.onCityChosen(c));
+            list.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        autoRow.post(autoRow::requestFocus);
         return backdrop;
     }
 

@@ -276,11 +276,11 @@ public final class ThemeOverlay {
                     break;
             }
 
-            // Subtle active emerald dot in top-right corner
+            // Subtle active accent dot in top-right corner
             if (isActive) {
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Ui.COLOR_ACCENT_GREEN);
+                paint.setColor(Ui.COLOR_ACCENT);
                 c.drawCircle(w - Ui.dpf(getContext(), 10), Ui.dpf(getContext(), 10), Ui.dpf(getContext(), 3.2f), paint);
             }
 

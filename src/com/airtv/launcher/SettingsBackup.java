@@ -2,6 +2,7 @@ package com.airtv.launcher;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -9,12 +10,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -25,12 +28,12 @@ import java.util.concurrent.Executors;
 
 /**
  * Zero-permission JSON backup/restore (scoped-storage safe on Android 8-15)
- * + on-demand GitHub Release version check (zero background polling).
+ * + on-demand GitHub Releases OTA updater (downloads & triggers native Android package installer).
  */
 public final class SettingsBackup {
 
     private static final String BACKUP_FILENAME = "airtv-backup.json";
-    public static final String CURRENT_VERSION = "3.3.0";
+    public static final String CURRENT_VERSION = "4.0.0";
     private static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/kudaevE/AirTV-Launcher/releases/latest";
 
@@ -41,8 +44,35 @@ public final class SettingsBackup {
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    public static final class UpdateInfo {
+        public final boolean ok;
+        public final boolean hasUpdate;
+        public final String latestVersion;
+        public final String releaseNotes;
+        public final String apkUrl;
+        public final String message;
+
+        public UpdateInfo(boolean ok, boolean hasUpdate, String latestVersion,
+                          String releaseNotes, String apkUrl, String message) {
+            this.ok = ok;
+            this.hasUpdate = hasUpdate;
+            this.latestVersion = latestVersion;
+            this.releaseNotes = releaseNotes;
+            this.apkUrl = apkUrl;
+            this.message = message;
+        }
+    }
+
     public interface UpdateCallback {
         void onResult(String message);
+    }
+
+    public interface DetailedUpdateCallback {
+        void onResult(UpdateInfo info);
+    }
+
+    public interface DownloadCallback {
+        void onFinished(boolean ok, String message);
     }
 
     private SettingsBackup() {}
@@ -51,7 +81,6 @@ public final class SettingsBackup {
         String json = prefs.exportToJson();
         byte[] data = json.getBytes(StandardCharsets.UTF_8);
 
-        // Always save a reliable copy in app-scoped external storage (zero permissions on API 26-35)
         File appDir = ctx.getExternalFilesDir(null);
         if (appDir != null) {
             try (FileOutputStream fos = new FileOutputStream(new File(appDir, BACKUP_FILENAME))) {
@@ -59,7 +88,6 @@ public final class SettingsBackup {
             } catch (Exception ignored) {}
         }
 
-        // Also mirror to public Downloads via MediaStore on API 29+ (no storage permission needed)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 ContentValues cv = new ContentValues();
@@ -104,19 +132,18 @@ public final class SettingsBackup {
     }
 
     public static void checkUpdatesAsync(UpdateCallback cb) {
-        if (GITHUB_API_LATEST.isEmpty()) {
-            MAIN.post(() -> cb.onResult(I18n.t(
-                    "Установлена актуальная версия AirTV " + CURRENT_VERSION,
-                    "AirTV " + CURRENT_VERSION + " is up to date")));
-            return;
-        }
+        checkUpdatesDetailedAsync(info -> cb.onResult(info.message));
+    }
+
+    public static void checkUpdatesDetailedAsync(DetailedUpdateCallback cb) {
         EXEC.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(GITHUB_API_LATEST).openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
                 conn.setRequestProperty("User-Agent", "AirTVLauncher/" + CURRENT_VERSION);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
                 if (conn.getResponseCode() == 200) {
                     try (BufferedReader br = new BufferedReader(
                             new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
@@ -124,12 +151,26 @@ public final class SettingsBackup {
                         String line;
                         while ((line = br.readLine()) != null) sb.append(line);
                         JSONObject o = new JSONObject(sb.toString());
-                        String tag = o.optString("tag_name", "").replace("v", "");
-                        String msg = tag.isEmpty() || tag.equals(CURRENT_VERSION)
-                                ? I18n.t("Установлена последняя версия " + CURRENT_VERSION,
-                                        "You are on the latest version " + CURRENT_VERSION)
-                                : I18n.t("Доступна новая версия: v" + tag, "New version available: v" + tag);
-                        MAIN.post(() -> cb.onResult(msg));
+                        String tag = o.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
+                        String notes = o.optString("body", "").trim();
+                        String apkUrl = "";
+                        JSONArray assets = o.optJSONArray("assets");
+                        if (assets != null) {
+                            for (int i = 0; i < assets.length(); i++) {
+                                JSONObject a = assets.optJSONObject(i);
+                                if (a != null && a.optString("name", "").endsWith(".apk")) {
+                                    apkUrl = a.optString("browser_download_url", "");
+                                    break;
+                                }
+                            }
+                        }
+                        boolean newer = isNewerVersion(tag, CURRENT_VERSION);
+                        String msg = newer
+                                ? I18n.t("Доступна новая версия: v" + tag, "New version available: v" + tag)
+                                : I18n.t("Установлена последняя версия v" + CURRENT_VERSION,
+                                        "You are on the latest version v" + CURRENT_VERSION);
+                        UpdateInfo info = new UpdateInfo(true, newer, tag, notes, apkUrl, msg);
+                        MAIN.post(() -> cb.onResult(info));
                         return;
                     }
                 }
@@ -137,7 +178,98 @@ public final class SettingsBackup {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-            MAIN.post(() -> cb.onResult(I18n.t("Не удалось проверить обновления", "Update check failed")));
+            UpdateInfo err = new UpdateInfo(false, false, CURRENT_VERSION, "", "",
+                    I18n.t("Не удалось проверить обновления", "Update check failed"));
+            MAIN.post(() -> cb.onResult(err));
         });
+    }
+
+    /**
+     * Downloads the release APK from GitHub over HTTPS into cacheDir and launches Android's
+     * native package installer via AirFileProvider (zero external dependencies).
+     */
+    public static void downloadAndInstallUpdateAsync(Context ctx, String apkUrl, DownloadCallback cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            if (apkUrl == null || apkUrl.isEmpty()) {
+                MAIN.post(() -> cb.onFinished(false, I18n.t("Ссылка на APK не найдена", "APK link missing")));
+                return;
+            }
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = apkUrl;
+                for (int hop = 0; hop < 5; hop++) {
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(15000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "AirTVLauncher/" + CURRENT_VERSION);
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String next = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (next == null || next.isEmpty()) break;
+                        currentUrl = next;
+                    } else {
+                        break;
+                    }
+                }
+                if (conn == null || conn.getResponseCode() != 200) {
+                    MAIN.post(() -> cb.onFinished(false, I18n.t("Ошибка загрузки APK", "APK download failed")));
+                    return;
+                }
+                File dst = AirFileProvider.getUpdateApkFile(appCtx);
+                File tmp = new File(appCtx.getCacheDir(), "airtv-update.tmp");
+                try (InputStream is = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int r;
+                    while ((r = is.read(buf)) > 0) fos.write(buf, 0, r);
+                }
+                if (dst.exists()) dst.delete();
+                if (!tmp.renameTo(dst) || dst.length() < 30000) {
+                    MAIN.post(() -> cb.onFinished(false, I18n.t("Файл обновления повреждён", "Corrupted APK")));
+                    return;
+                }
+                MAIN.post(() -> {
+                    try {
+                        Uri uri = AirFileProvider.getUpdateApkUri();
+                        Intent install = new Intent(Intent.ACTION_VIEW);
+                        install.setDataAndType(uri, "application/vnd.android.package-archive");
+                        install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        appCtx.startActivity(install);
+                        cb.onFinished(true, I18n.t("Открыт установщик обновления", "Installer opened"));
+                    } catch (Exception e) {
+                        cb.onFinished(false, I18n.t("Разрешите установку из AirTV в настройках ТВ",
+                                "Allow unknown apps for AirTV in TV settings"));
+                    }
+                });
+            } catch (Exception e) {
+                MAIN.post(() -> cb.onFinished(false, I18n.t("Ошибка загрузки обновления", "Download failed")));
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    private static boolean isNewerVersion(String remote, String local) {
+        if (remote == null || remote.isEmpty()) return false;
+        String[] rp = remote.split("\\.");
+        String[] lp = local.split("\\.");
+        int n = Math.max(rp.length, lp.length);
+        for (int i = 0; i < n; i++) {
+            int rv = i < rp.length ? parseIntSafe(rp[i]) : 0;
+            int lv = i < lp.length ? parseIntSafe(lp[i]) : 0;
+            if (rv != lv) return rv > lv;
+        }
+        return false;
+    }
+
+    private static int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return 0;
+        }
     }
 }

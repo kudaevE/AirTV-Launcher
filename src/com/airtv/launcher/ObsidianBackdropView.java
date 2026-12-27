@@ -1,15 +1,22 @@
 package com.airtv.launcher;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
+import android.os.Environment;
 import android.os.SystemClock;
 import android.view.View;
+
+import java.io.File;
 
 /**
  * 7 handcrafted nocturnal cinema atmospheres engineered for 1 GB RAM Android TVs:
@@ -31,6 +38,11 @@ public final class ObsidianBackdropView extends View {
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wallPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Rect wallSrc = new Rect();
+    private final RectF wallDst = new RectF();
+    private Bitmap customWallpaper;
+    private String loadedWallpaperPath = "";
     private final Path wavePath = new Path();
     private final int[] grad3Colors = new int[3];
     private final float[] bokehStops = {0f, 0.78f, 1f};
@@ -129,6 +141,67 @@ public final class ObsidianBackdropView extends View {
         updateTicker();
     }
 
+    /**
+     * Loads a custom wallpaper file safely downsampled to TV resolution (RGB_565 ~1.8 MB max).
+     * Automatically looks up saved path or public Download/airtv-wallpaper.jpg.
+     */
+    public void loadCustomWallpaper(String path) {
+        String resolved = path != null ? path.trim() : "";
+        if (resolved.isEmpty()) {
+            customWallpaper = null;
+            loadedWallpaperPath = "";
+            invalidate();
+            updateTicker();
+            return;
+        }
+        File f = new File(resolved);
+        if (!f.exists() || !f.canRead()) {
+            customWallpaper = null;
+            loadedWallpaperPath = "";
+            invalidate();
+            return;
+        }
+        if (resolved.equals(loadedWallpaperPath) && customWallpaper != null && !customWallpaper.isRecycled()) {
+            invalidate();
+            return;
+        }
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(resolved, opts);
+            int maxW = Math.max(960, Ui.screenWidthPx(getContext()));
+            int maxH = Math.max(540, Ui.screenHeightPx(getContext()));
+            int sample = 1;
+            while (opts.outWidth / (sample * 2) >= maxW && opts.outHeight / (sample * 2) >= maxH) {
+                sample *= 2;
+            }
+            BitmapFactory.Options dec = new BitmapFactory.Options();
+            dec.inSampleSize = sample;
+            dec.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeFile(resolved, dec);
+            if (bmp != null) {
+                customWallpaper = bmp;
+                loadedWallpaperPath = resolved;
+                invalidate();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static File findPublicWallpaperFile() {
+        File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        String[] names = {"airtv-wallpaper.jpg", "airtv-wallpaper.jpeg", "airtv-wallpaper.png"};
+        for (String n : names) {
+            File f = new File(dl, n);
+            if (f.exists() && f.canRead()) return f;
+        }
+        return null;
+    }
+
+    public void trimWallpaperMemory() {
+        customWallpaper = null;
+        loadedWallpaperPath = "";
+    }
+
     public void setFocusedAccent(int rgbColor, float normalizedX) {
         int r = Color.red(rgbColor);
         int g = Color.green(rgbColor);
@@ -202,6 +275,11 @@ public final class ObsidianBackdropView extends View {
         curSpotX += (targetSpotX - curSpotX) * lerp;
 
         c.drawColor(Color.BLACK);
+
+        // Optional custom user wallpaper with nocturnal cinema readability vignette
+        if (customWallpaper != null && !customWallpaper.isRecycled()) {
+            drawCustomWallpaper(c, w, h, customWallpaper);
+        }
 
         int r = clamp((int) curR);
         int g = clamp((int) curG);
@@ -479,6 +557,34 @@ public final class ObsidianBackdropView extends View {
             fillPaint.setColor(Color.argb(alpha, 238, 243, 255));
             c.drawCircle(px[i] * w, py[i] * h * 0.80f, (0.65f + (i % 3) * 0.38f) * scale, fillPaint);
         }
+    }
+
+    private void drawCustomWallpaper(Canvas c, int w, int h, Bitmap bmp) {
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+        if (bw <= 0 || bh <= 0) return;
+        float viewRatio = (float) w / h;
+        float bmpRatio = (float) bw / bh;
+        if (bmpRatio > viewRatio) {
+            int cropW = Math.round(bh * viewRatio);
+            int ox = (bw - cropW) / 2;
+            wallSrc.set(ox, 0, ox + cropW, bh);
+        } else {
+            int cropH = Math.round(bw / viewRatio);
+            int oy = (bh - cropH) / 2;
+            wallSrc.set(0, oy, bw, oy + cropH);
+        }
+        wallDst.set(0, 0, w, h);
+        c.drawBitmap(bmp, wallSrc, wallDst, wallPaint);
+
+        // Restrained cinema vignette & bottom readability scrim so clock & tiles remain crisp
+        fillPaint.setColor(0xFFFFFFFF);
+        grad3Colors[0] = 0x7A000000;
+        grad3Colors[1] = 0x55000000;
+        grad3Colors[2] = 0xD4000000;
+        fillPaint.setShader(new LinearGradient(0, 0, 0, h, grad3Colors, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, fillPaint);
+        fillPaint.setShader(null);
     }
 
     private static int clamp(int v) {

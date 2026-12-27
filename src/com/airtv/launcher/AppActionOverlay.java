@@ -4,8 +4,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -97,6 +101,9 @@ public final class AppActionOverlay {
                     host.rebuildAppSections(app.packageName);
                 });
 
+        addSheetRow(ctx, panel, true, I18n.t("Переименовать", "Rename"), () ->
+                host.showOverlay(buildRenameOverlay(ctx, host, app), null));
+
         addSheetRow(ctx, panel, true, I18n.t("Скрыть", "Hide"), () -> {
             prefs.setHidden(app.packageName, true);
             host.dismissOverlay();
@@ -128,6 +135,77 @@ public final class AppActionOverlay {
         });
 
         first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildRenameOverlay(Context ctx, MainActivity host, AppModel app) {
+        Prefs prefs = host.getPrefs();
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 22), Ui.dp(ctx, 20), Ui.dp(ctx, 22), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 460), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 18f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setText(I18n.t("Переименовать приложение", "Rename app"));
+        panel.addView(title);
+
+        EditText input = new EditText(ctx);
+        input.setText(app.label);
+        input.setSelection(app.label.length());
+        input.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        input.setHintTextColor(Ui.COLOR_TEXT_MUTED);
+        input.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(input, 14.5f);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.setBackground(Ui.createPanelBackground(ctx, 10));
+        input.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 10), Ui.dp(ctx, 12), Ui.dp(ctx, 10));
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        etLp.topMargin = Ui.dp(ctx, 12);
+        etLp.bottomMargin = Ui.dp(ctx, 14);
+        panel.addView(input, etLp);
+
+        Runnable save = () -> {
+            prefs.setCustomAppLabel(app.packageName, input.getText().toString().trim());
+            host.dismissOverlay();
+            host.reloadApps(app.packageName);
+        };
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                save.run();
+                return true;
+            }
+            return false;
+        });
+
+        addSheetRow(ctx, panel, false, I18n.t("Сохранить название", "Save name"), save);
+        addSheetRow(ctx, panel, true, I18n.t("Сбросить к исходному", "Reset to default"), () -> {
+            prefs.setCustomAppLabel(app.packageName, "");
+            host.dismissOverlay();
+            host.reloadApps(app.packageName);
+        });
+        addSheetRow(ctx, panel, true, I18n.t("Отмена", "Cancel"), host::dismissOverlay);
+
+        input.post(input::requestFocus);
         return backdrop;
     }
 

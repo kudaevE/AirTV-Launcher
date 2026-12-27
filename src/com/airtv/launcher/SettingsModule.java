@@ -38,9 +38,11 @@ public final class SettingsModule implements ModuleRegistry.TopModule {
             Ui.animateFocusScale(v, hasFocus, 1.06f);
             gear.setTint(hasFocus ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_SECONDARY);
         });
-        item.setOnClickListener(v -> host.showOverlay(SettingsOverlay.build(ctx, host), item));
+        item.setOnClickListener(v -> host.runWithPinCheck(ctx, item,
+                () -> host.showOverlay(SettingsOverlay.build(ctx, host), item)));
         item.setOnLongClickListener(v -> {
-            host.showOverlay(ThemeOverlay.build(ctx, host), item);
+            host.runWithPinCheck(ctx, item,
+                    () -> host.showOverlay(ThemeOverlay.build(ctx, host), item));
             return true;
         });
         return item;

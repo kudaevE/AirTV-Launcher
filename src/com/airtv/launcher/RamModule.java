@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -132,28 +133,29 @@ public final class RamModule implements ModuleRegistry.TopModule {
         panel.setPadding(Ui.dp(ctx, 24), Ui.dp(ctx, 20), Ui.dp(ctx, 24), Ui.dp(ctx, 20));
         panel.setClickable(true);
 
-        int panelW = Math.min(Ui.dp(ctx, 500), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        int panelW = Math.min(Ui.dp(ctx, 510), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+                panelW, Ui.dp(ctx, 430));
         lp.gravity = Gravity.CENTER;
         backdrop.addView(panel, lp);
 
         TextView title = new TextView(ctx);
         title.setTypeface(Ui.FONT_MEDIUM);
-        title.setTextSize(19f);
+        Ui.setTextSizeU(title, 19f);
         title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
-        title.setText("Память и система");
+        title.setText(I18n.t("Память, Bluetooth и питание", "Memory, Bluetooth & power"));
         panel.addView(title);
 
         TextView stats = new TextView(ctx);
         stats.setTypeface(Ui.FONT_REGULAR);
-        stats.setTextSize(13.5f);
+        Ui.setTextSizeU(stats, 13f);
         stats.setFontFeatureSettings("tnum");
         stats.setTextColor(Ui.COLOR_TEXT_SECONDARY);
-        stats.setText("Свободно " + availMb + " из " + totalMb + " МБ  ·  AirTV ~" + Math.max(1, appHeapMb) + " МБ");
+        stats.setText(I18n.t("Свободно ", "Free ") + availMb + I18n.t(" из ", " / ") + totalMb
+                + I18n.t(" МБ  ·  AirTV ~", " MB  ·  AirTV ~") + Math.max(1, appHeapMb) + I18n.t(" МБ", " MB"));
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        stLp.topMargin = Ui.dp(ctx, 6);
+        stLp.topMargin = Ui.dp(ctx, 5);
         panel.addView(stats, stLp);
 
         FrameLayout barTrack = new FrameLayout(ctx);
@@ -163,48 +165,90 @@ public final class RamModule implements ModuleRegistry.TopModule {
         barTrack.setBackground(trackBg);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 6));
-        barLp.topMargin = Ui.dp(ctx, 10);
-        barLp.bottomMargin = Ui.dp(ctx, 16);
+        barLp.topMargin = Ui.dp(ctx, 9);
+        barLp.bottomMargin = Ui.dp(ctx, 14);
         panel.addView(barTrack, barLp);
 
         View barFill = new View(ctx);
         GradientDrawable fillBg = new GradientDrawable();
         fillBg.setCornerRadius(Ui.dpf(ctx, 3));
         float ratio = totalMb > 0 ? Math.min(1f, (float) usedMb / totalMb) : 0.5f;
-        fillBg.setColor(ratio > 0.85f ? Ui.COLOR_ACCENT_AMBER : Ui.COLOR_TEXT_PRIMARY);
+        fillBg.setColor(ratio > 0.85f ? Ui.COLOR_ACCENT_AMBER : Ui.COLOR_ACCENT);
         barFill.setBackground(fillBg);
         int innerBarW = Math.max(Ui.dp(ctx, 120), panelW - Ui.dp(ctx, 48));
         barTrack.addView(barFill, new FrameLayout.LayoutParams(
                 Math.max(Ui.dp(ctx, 12), Math.round(innerBarW * ratio)),
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
-        View first = addBtn(ctx, panel, "Очистить кэш AirTV", "Сжимает память без скрытия иконок", () -> {
-            host.cleanCacheSafely();
-            System.gc();
-            refreshRam();
-            Toast.makeText(ctx, "Кэш AirTV очищен", Toast.LENGTH_SHORT).show();
-            host.dismissOverlay();
-        });
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        addBtn(ctx, panel, "Настройки Android TV", "Системные параметры телевизора", () -> {
-            host.dismissOverlay();
-            launchSettingsAction(ctx, Settings.ACTION_SETTINGS);
-        });
+        View first = addBtn(ctx, list, false,
+                I18n.t("Bluetooth (наушники и геймпады)", "Bluetooth (headphones & gamepads)"),
+                I18n.t("Быстрое подключение аксессуаров", "Quickly pair or connect devices"), () -> {
+                    host.dismissOverlay();
+                    launchSettingsAction(ctx, Settings.ACTION_BLUETOOTH_SETTINGS);
+                });
 
-        addBtn(ctx, panel, "Сеть и Wi-Fi", "Подключение и IP-адрес", () -> {
-            host.dismissOverlay();
-            launchSettingsAction(ctx, Settings.ACTION_WIFI_SETTINGS);
-        });
+        addBtn(ctx, list, true,
+                I18n.t("Сеть и Wi-Fi", "Network & Wi-Fi"),
+                I18n.t("Подключение и IP-адрес ТВ", "Wi-Fi networks & IP address"), () -> {
+                    host.dismissOverlay();
+                    launchSettingsAction(ctx, Settings.ACTION_WIFI_SETTINGS);
+                });
 
-        addBtn(ctx, panel, "Приложения системы", "Остановка фоновых приложений", () -> {
-            host.dismissOverlay();
-            launchSettingsAction(ctx, Settings.ACTION_APPLICATION_SETTINGS);
-        });
+        addBtn(ctx, list, true,
+                I18n.t("Очистить кэш AirTV", "Clean AirTV cache"),
+                I18n.t("Сжимает память без скрытия иконок", "Trim RAM without hiding icons"), () -> {
+                    host.cleanCacheSafely();
+                    System.gc();
+                    refreshRam();
+                    Toast.makeText(ctx, I18n.t("Кэш AirTV очищен", "AirTV cache cleaned"), Toast.LENGTH_SHORT).show();
+                    host.dismissOverlay();
+                });
 
-        addBtn(ctx, panel, "Лаунчер по умолчанию", "Системный выбор домашнего экрана", () -> {
-            host.dismissOverlay();
-            launchSettingsAction(ctx, Settings.ACTION_HOME_SETTINGS);
-        });
+        addBtn(ctx, list, true,
+                I18n.t("Ночные часы (OLED сейчас)", "OLED night clock now"),
+                I18n.t("Включить тёмный скринсейвер", "Start OLED burn-in-safe screensaver"), () -> {
+                    host.dismissOverlay();
+                    host.showIdleClockNow();
+                });
+
+        addBtn(ctx, list, true,
+                I18n.t("Режим сна", "Sleep TV"),
+                I18n.t("Погасить экран через локальный ADB", "Put TV to sleep via Local ADB"), () -> {
+                    host.dismissOverlay();
+                    LocalAdb.runPowerCommandAsync(ctx, "input keyevent 223",
+                            I18n.t("Экран выключен", "TV sleeping"),
+                            res -> { if (!res.ok) Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show(); });
+                });
+
+        addBtn(ctx, list, true,
+                I18n.t("Перезагрузить телевизор", "Reboot TV"),
+                I18n.t("Полезно, если приставка подтормаживает", "Clean restart via Local ADB"), () -> {
+                    Toast.makeText(ctx, I18n.t("Перезагружаем...", "Rebooting..."), Toast.LENGTH_SHORT).show();
+                    LocalAdb.runPowerCommandAsync(ctx, "reboot",
+                            I18n.t("Перезагрузка...", "Rebooting..."),
+                            res -> { if (!res.ok) Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show(); });
+                });
+
+        addBtn(ctx, list, true,
+                I18n.t("Настройки Android TV", "Android TV Settings"),
+                I18n.t("Системные параметры телевизора", "Full system settings"), () -> {
+                    host.dismissOverlay();
+                    launchSettingsAction(ctx, Settings.ACTION_SETTINGS);
+                });
+
+        addBtn(ctx, list, true,
+                I18n.t("Приложения системы", "System apps"),
+                I18n.t("Остановка фоновых приложений", "Manage / force-stop apps"), () -> {
+                    host.dismissOverlay();
+                    launchSettingsAction(ctx, Settings.ACTION_APPLICATION_SETTINGS);
+                });
 
         first.post(first::requestFocus);
         return backdrop;
@@ -224,8 +268,8 @@ public final class RamModule implements ModuleRegistry.TopModule {
         }
     }
 
-    private View addBtn(Context ctx, LinearLayout parent, String title, String sub, Runnable action) {
-        if (parent.getChildCount() > 3) Ui.addHairlineDivider(ctx, parent);
+    private View addBtn(Context ctx, LinearLayout parent, boolean divider, String title, String sub, Runnable action) {
+        if (divider) Ui.addHairlineDivider(ctx, parent);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setFocusable(true);

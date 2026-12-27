@@ -109,7 +109,7 @@ public final class AppRepository {
 
     public void loadAppsAsync(Prefs prefs, AppsCallback callback) {
         ioExecutor.execute(() -> {
-            List<AppModel> loaded = queryInstalledApps();
+            List<AppModel> loaded = queryInstalledApps(prefs);
             cachedApps = loaded;
 
             if (!prefs.isPinnedInitialized() && !loaded.isEmpty()) {
@@ -120,26 +120,27 @@ public final class AppRepository {
         });
     }
 
-    private List<AppModel> queryInstalledApps() {
+    private List<AppModel> queryInstalledApps(Prefs prefs) {
         String selfPkg = appContext.getPackageName();
         Map<String, AppModel> byPkg = new LinkedHashMap<>();
 
         Intent leanbackIntent = new Intent(Intent.ACTION_MAIN);
         leanbackIntent.addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        collectFromIntent(leanbackIntent, true, selfPkg, byPkg);
+        collectFromIntent(leanbackIntent, true, selfPkg, prefs, byPkg);
 
         Intent stdIntent = new Intent(Intent.ACTION_MAIN);
         stdIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-        collectFromIntent(stdIntent, false, selfPkg, byPkg);
+        collectFromIntent(stdIntent, false, selfPkg, prefs, byPkg);
 
         List<AppModel> result = new ArrayList<>(byPkg.values());
-        Collator collator = Collator.getInstance(new Locale("ru", "RU"));
+        Collator collator = Collator.getInstance(I18n.locale());
         collator.setStrength(Collator.PRIMARY);
         Collections.sort(result, (a, b) -> collator.compare(a.label, b.label));
         return result;
     }
 
-    private void collectFromIntent(Intent intent, boolean isLeanback, String selfPkg, Map<String, AppModel> byPkg) {
+    private void collectFromIntent(Intent intent, boolean isLeanback, String selfPkg,
+                                   Prefs prefs, Map<String, AppModel> byPkg) {
         List<ResolveInfo> list = pm.queryIntentActivities(intent, 0);
         if (list == null) return;
         for (ResolveInfo ri : list) {
@@ -148,9 +149,15 @@ public final class AppRepository {
             if (selfPkg.equals(pkg) || IGNORED_SYSTEM_STUBS.contains(pkg) || byPkg.containsKey(pkg)) {
                 continue;
             }
-            CharSequence label = ri.loadLabel(pm);
-            byPkg.put(pkg, new AppModel(pkg, ri.activityInfo.name,
-                    label != null ? label.toString().trim() : pkg, isLeanback));
+            String custom = prefs != null ? prefs.getCustomAppLabel(pkg) : "";
+            String finalLabel;
+            if (!custom.isEmpty()) {
+                finalLabel = custom;
+            } else {
+                CharSequence label = ri.loadLabel(pm);
+                finalLabel = label != null ? label.toString().trim() : pkg;
+            }
+            byPkg.put(pkg, new AppModel(pkg, ri.activityInfo.name, finalLabel, isLeanback));
         }
     }
 

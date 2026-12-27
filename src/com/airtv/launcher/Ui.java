@@ -41,6 +41,11 @@ public final class Ui {
     public static final int COLOR_ACCENT_BLUE = 0xFFA1A1AA;
     public static final int COLOR_ACCENT_GREEN = 0xFF34D399;
     public static final int COLOR_ACCENT_AMBER = 0xFFFBBF24;
+    public static volatile int COLOR_ACCENT = COLOR_ACCENT_GREEN;
+
+    public static void applyAccent(Prefs prefs) {
+        COLOR_ACCENT = prefs != null ? Prefs.accentColor(prefs.getAccentId()) : COLOR_ACCENT_GREEN;
+    }
 
     public static Typeface FONT_THIN = Typeface.create("sans-serif-thin", Typeface.NORMAL);
     public static Typeface FONT_LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
@@ -276,7 +281,7 @@ public final class Ui {
 
             int trackColor;
             if (checked) {
-                trackColor = invertedParent ? 0xFF059669 : 0xFF10B981;
+                trackColor = COLOR_ACCENT;
             } else {
                 trackColor = invertedParent ? 0xFFD1D5DB : 0xFF282B34;
             }
@@ -286,7 +291,8 @@ public final class Ui {
             float pad = h * 0.14f;
             float kr = r - pad;
             float kx = checked ? (w - pad - kr) : (pad + kr);
-            paint.setColor(checked ? 0xFFFFFFFF : (invertedParent ? 0xFF4B5563 : 0xFF8C909B));
+            paint.setColor(checked ? ((COLOR_ACCENT == 0xFFE4E4E7 || COLOR_ACCENT == 0xFFF3C97A) ? 0xFF090A0D : 0xFFFFFFFF)
+                    : (invertedParent ? 0xFF4B5563 : 0xFF8C909B));
             c.drawCircle(kx, h * 0.5f, kr, paint);
         }
     }
@@ -314,6 +320,9 @@ public final class Ui {
         public static final int ICON_PREV = 17;
         public static final int ICON_NEXT = 18;
         public static final int ICON_OPEN_EXT = 19;
+        public static final int ICON_USB = 20;
+        public static final int ICON_LOCK = 21;
+        public static final int ICON_PHONE = 22;
 
         private int icon;
         private int tint;
@@ -547,6 +556,35 @@ public final class Ui {
                     c.drawLine(cx - s * 0.24f, cy + s * 0.24f, cx + s * 0.26f, cy - s * 0.26f, paint);
                     c.drawLine(cx - s * 0.04f, cy - s * 0.26f, cx + s * 0.26f, cy - s * 0.26f, paint);
                     c.drawLine(cx + s * 0.26f, cy - s * 0.26f, cx + s * 0.26f, cy + s * 0.04f, paint);
+                    break;
+
+                case ICON_USB:
+                    paint.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx, cy + s * 0.34f, cx, cy - s * 0.32f, paint);
+                    c.drawLine(cx - s * 0.10f, cy - s * 0.22f, cx, cy - s * 0.34f, paint);
+                    c.drawLine(cx + s * 0.10f, cy - s * 0.22f, cx, cy - s * 0.34f, paint);
+                    c.drawLine(cx, cy + s * 0.14f, cx - s * 0.22f, cy - s * 0.02f, paint);
+                    c.drawLine(cx - s * 0.22f, cy - s * 0.02f, cx - s * 0.22f, cy - s * 0.14f, paint);
+                    c.drawLine(cx, cy + s * 0.04f, cx + s * 0.22f, cy - s * 0.10f, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawCircle(cx, cy + s * 0.34f, s * 0.08f, paint);
+                    c.drawCircle(cx - s * 0.22f, cy - s * 0.16f, s * 0.06f, paint);
+                    c.drawCircle(cx + s * 0.22f, cy - s * 0.12f, s * 0.06f, paint);
+                    break;
+
+                case ICON_LOCK:
+                    paint.setStyle(Paint.Style.STROKE);
+                    rect.set(cx - s * 0.26f, cy - s * 0.04f, cx + s * 0.26f, cy + s * 0.36f);
+                    c.drawRoundRect(rect, s * 0.08f, s * 0.08f, paint);
+                    rect.set(cx - s * 0.16f, cy - s * 0.34f, cx + s * 0.16f, cy + s * 0.02f);
+                    c.drawArc(rect, 180f, 180f, false, paint);
+                    break;
+
+                case ICON_PHONE:
+                    paint.setStyle(Paint.Style.STROKE);
+                    rect.set(cx - s * 0.22f, cy - s * 0.36f, cx + s * 0.22f, cy + s * 0.36f);
+                    c.drawRoundRect(rect, s * 0.08f, s * 0.08f, paint);
+                    c.drawLine(cx - s * 0.06f, cy + s * 0.24f, cx + s * 0.06f, cy + s * 0.24f, paint);
                     break;
             }
         }

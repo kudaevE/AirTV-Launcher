@@ -37,6 +37,12 @@ public final class Prefs {
     private static final String KEY_REACTIVE_GLOW = "reactive_glow";
     private static final String KEY_DARK_CARDS = "dark_cards";
     private static final String KEY_HIDE_PINNED_IN_ALL = "hide_pinned_in_all";
+    private static final String KEY_HIDE_CARD_LABELS = "hide_card_labels";
+    private static final String KEY_ACCENT_ID = "accent_id";
+    private static final String KEY_WALLPAPER_PATH = "wallpaper_path";
+    private static final String KEY_PARENTAL_PIN = "parental_pin";
+    private static final String KEY_DIGIT_SHORTCUTS = "digit_shortcuts";
+    private static final String KEY_CUSTOM_LABELS = "custom_labels_json";
     private static final String KEY_IDLE_MINUTES = "idle_clock_min";
     private static final String KEY_SETUP_DONE = "setup_done";
     private static final String KEY_DISABLED_LAUNCHERS = "disabled_launchers";
@@ -94,6 +100,35 @@ public final class Prefs {
     public static final int BACKDROP_PURE_BLACK = 6;
 
     public static final int THEME_COUNT = 7;
+
+    public static final int ACCENT_EMERALD = 0;
+    public static final int ACCENT_CHAMPAGNE = 1;
+    public static final int ACCENT_ICE_BLUE = 2;
+    public static final int ACCENT_AMBER = 3;
+    public static final int ACCENT_MONOCHROME = 4;
+    public static final int ACCENT_COUNT = 5;
+
+    public static int accentColor(int id) {
+        switch (id) {
+            case ACCENT_CHAMPAGNE: return 0xFFF3C97A;
+            case ACCENT_ICE_BLUE: return 0xFF38BDF8;
+            case ACCENT_AMBER: return 0xFFFB923C;
+            case ACCENT_MONOCHROME: return 0xFFE4E4E7;
+            case ACCENT_EMERALD:
+            default: return 0xFF34D399;
+        }
+    }
+
+    public static String accentName(int id) {
+        switch (id) {
+            case ACCENT_CHAMPAGNE: return I18n.t("Шампанское", "Champagne");
+            case ACCENT_ICE_BLUE: return I18n.t("Ледяной синий", "Ice Blue");
+            case ACCENT_AMBER: return I18n.t("Тёплый янтарь", "Warm Amber");
+            case ACCENT_MONOCHROME: return I18n.t("Монохром", "Monochrome");
+            case ACCENT_EMERALD:
+            default: return I18n.t("Изумруд", "Emerald");
+        }
+    }
 
     public static String themeName(int id) {
         switch (id) {
@@ -230,6 +265,60 @@ public final class Prefs {
 
     public boolean isHidePinnedFromAll() { return sp.getBoolean(KEY_HIDE_PINNED_IN_ALL, true); }
     public void setHidePinnedFromAll(boolean v) { sp.edit().putBoolean(KEY_HIDE_PINNED_IN_ALL, v).apply(); }
+
+    public boolean isHideCardLabels() { return sp.getBoolean(KEY_HIDE_CARD_LABELS, false); }
+    public void setHideCardLabels(boolean v) { sp.edit().putBoolean(KEY_HIDE_CARD_LABELS, v).apply(); }
+
+    public int getAccentId() {
+        int a = sp.getInt(KEY_ACCENT_ID, ACCENT_EMERALD);
+        return (a < 0 || a >= ACCENT_COUNT) ? ACCENT_EMERALD : a;
+    }
+    public void setAccentId(int id) { sp.edit().putInt(KEY_ACCENT_ID, Math.abs(id) % ACCENT_COUNT).apply(); }
+
+    public String getWallpaperPath() { return sp.getString(KEY_WALLPAPER_PATH, ""); }
+    public void setWallpaperPath(String path) { sp.edit().putString(KEY_WALLPAPER_PATH, path != null ? path : "").apply(); }
+
+    public String getParentalPin() { return sp.getString(KEY_PARENTAL_PIN, ""); }
+    public void setParentalPin(String pin) { sp.edit().putString(KEY_PARENTAL_PIN, pin != null ? pin : "").apply(); }
+    public boolean hasParentalPin() { return !getParentalPin().isEmpty(); }
+
+    public boolean isDigitShortcuts() { return sp.getBoolean(KEY_DIGIT_SHORTCUTS, true); }
+    public void setDigitShortcuts(boolean v) { sp.edit().putBoolean(KEY_DIGIT_SHORTCUTS, v).apply(); }
+
+    public String getCustomAppLabel(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        String raw = sp.getString(KEY_CUSTOM_LABELS, "");
+        if (raw == null || raw.isEmpty()) return "";
+        try {
+            return new JSONObject(raw).optString(pkg, "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public void setCustomAppLabel(String pkg, String label) {
+        if (pkg == null || pkg.isEmpty()) return;
+        try {
+            String raw = sp.getString(KEY_CUSTOM_LABELS, "");
+            JSONObject o = (raw != null && !raw.isEmpty()) ? new JSONObject(raw) : new JSONObject();
+            String trimmed = label != null ? label.trim() : "";
+            if (trimmed.isEmpty()) {
+                o.remove(pkg);
+            } else {
+                o.put(pkg, trimmed);
+            }
+            sp.edit().putString(KEY_CUSTOM_LABELS, o.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public JSONObject getAllCustomLabelsJson() {
+        String raw = sp.getString(KEY_CUSTOM_LABELS, "");
+        try {
+            return (raw != null && !raw.isEmpty()) ? new JSONObject(raw) : new JSONObject();
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
 
     public int getIdleMinutes() { return sp.getInt(KEY_IDLE_MINUTES, 0); }
     public void setIdleMinutes(int mins) { sp.edit().putInt(KEY_IDLE_MINUTES, Math.max(0, mins)).apply(); }
@@ -376,10 +465,10 @@ public final class Prefs {
 
     public int getColumns() {
         int c = sp.getInt(KEY_COLUMNS, 5);
-        return (c < 4 || c > 6) ? 5 : c;
+        return (c < 3 || c > 6) ? 5 : c;
     }
 
-    public void setColumns(int cols) { sp.edit().putInt(KEY_COLUMNS, Math.max(4, Math.min(6, cols))).apply(); }
+    public void setColumns(int cols) { sp.edit().putInt(KEY_COLUMNS, Math.max(3, Math.min(6, cols))).apply(); }
 
     public boolean isMinimalMode() { return sp.getBoolean(KEY_MINIMAL_MODE, false); }
     public void setMinimalMode(boolean minimal) { sp.edit().putBoolean(KEY_MINIMAL_MODE, minimal).apply(); }
@@ -439,13 +528,17 @@ public final class Prefs {
     public String exportToJson() {
         try {
             JSONObject o = new JSONObject();
-            o.put("version", 3);
+            o.put("version", 4);
             o.put(KEY_PINNED, sp.getString(KEY_PINNED, ""));
             o.put(KEY_HIDDEN, sp.getString(KEY_HIDDEN, ""));
             o.put(KEY_THEME, getThemeId());
+            o.put(KEY_ACCENT_ID, getAccentId());
             o.put(KEY_REACTIVE_GLOW, isReactiveGlow());
             o.put(KEY_DARK_CARDS, isDarkCards());
             o.put(KEY_HIDE_PINNED_IN_ALL, isHidePinnedFromAll());
+            o.put(KEY_HIDE_CARD_LABELS, isHideCardLabels());
+            o.put(KEY_DIGIT_SHORTCUTS, isDigitShortcuts());
+            o.put(KEY_CUSTOM_LABELS, getAllCustomLabelsJson());
             o.put(KEY_COLUMNS, getColumns());
             o.put(KEY_MINIMAL_MODE, isMinimalMode());
             o.put(KEY_IDLE_MINUTES, getIdleMinutes());
@@ -491,10 +584,17 @@ public final class Prefs {
                 ed.putBoolean(KEY_PINNED_INIT, true);
             }
             if (o.has(KEY_HIDDEN)) ed.putString(KEY_HIDDEN, o.optString(KEY_HIDDEN, ""));
-            if (o.has(KEY_THEME)) ed.putInt(KEY_THEME, o.optInt(KEY_THEME, 0));
+            if (o.has(KEY_THEME)) ed.putInt(KEY_THEME, Math.abs(o.optInt(KEY_THEME, 0)) % THEME_COUNT);
+            if (o.has(KEY_ACCENT_ID)) ed.putInt(KEY_ACCENT_ID, Math.abs(o.optInt(KEY_ACCENT_ID, 0)) % ACCENT_COUNT);
             if (o.has(KEY_REACTIVE_GLOW)) ed.putBoolean(KEY_REACTIVE_GLOW, o.optBoolean(KEY_REACTIVE_GLOW, true));
             if (o.has(KEY_DARK_CARDS)) ed.putBoolean(KEY_DARK_CARDS, o.optBoolean(KEY_DARK_CARDS, true));
             if (o.has(KEY_HIDE_PINNED_IN_ALL)) ed.putBoolean(KEY_HIDE_PINNED_IN_ALL, o.optBoolean(KEY_HIDE_PINNED_IN_ALL, true));
+            if (o.has(KEY_HIDE_CARD_LABELS)) ed.putBoolean(KEY_HIDE_CARD_LABELS, o.optBoolean(KEY_HIDE_CARD_LABELS, false));
+            if (o.has(KEY_DIGIT_SHORTCUTS)) ed.putBoolean(KEY_DIGIT_SHORTCUTS, o.optBoolean(KEY_DIGIT_SHORTCUTS, true));
+            if (o.has(KEY_CUSTOM_LABELS)) {
+                JSONObject cl = o.optJSONObject(KEY_CUSTOM_LABELS);
+                if (cl != null) ed.putString(KEY_CUSTOM_LABELS, cl.toString());
+            }
             if (o.has(KEY_COLUMNS)) ed.putInt(KEY_COLUMNS, o.optInt(KEY_COLUMNS, 5));
             if (o.has(KEY_MINIMAL_MODE)) ed.putBoolean(KEY_MINIMAL_MODE, o.optBoolean(KEY_MINIMAL_MODE, false));
             if (o.has(KEY_IDLE_MINUTES)) ed.putInt(KEY_IDLE_MINUTES, o.optInt(KEY_IDLE_MINUTES, 0));

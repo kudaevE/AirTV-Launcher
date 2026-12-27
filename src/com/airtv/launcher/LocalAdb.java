@@ -261,6 +261,18 @@ public final class LocalAdb {
         });
     }
 
+    public static void runPowerCommandAsync(Context ctx, String shellCmd, String okMsg, Callback cb) {
+        final Context appCtx = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            Result res = runShellSync(appCtx, shellCmd);
+            if (res.ok) {
+                MAIN.post(() -> cb.onComplete(new Result(true, okMsg, res.output)));
+            } else {
+                MAIN.post(() -> cb.onComplete(res));
+            }
+        });
+    }
+
     public static Result runShellSync(Context ctx, String shellCommand) {
         int port = findOpenLocalAdbPort();
         if (port < 0) {

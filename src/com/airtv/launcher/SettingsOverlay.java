@@ -11,6 +11,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -71,12 +72,32 @@ public final class SettingsOverlay {
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        View first = addValueRow(ctx, list, false,
+                I18n.t("Настройка с телефона (QR)", "Phone Wi-Fi setup (QR)"),
+                "Wi-Fi ›", () -> host.showOverlay(WebConfigOverlay.build(ctx, host), null));
+
         addSectionTitle(ctx, list, I18n.t("Экран и фон", "Display & backdrop"));
 
-        View first = addValueRow(ctx, list, false,
+        addValueRow(ctx, list, false,
                 I18n.t("Темы оформления", "Themes & atmosphere"),
                 Prefs.themeName(prefs.getThemeId()) + " ›", () ->
                         host.showOverlay(ThemeOverlay.build(ctx, host), null));
+
+        boolean hasWall = !prefs.getWallpaperPath().isEmpty();
+        addValueRow(ctx, list, true,
+                I18n.t("Свои обои", "Custom wallpaper"),
+                (hasWall ? I18n.t("Установлены", "Active") : I18n.t("Нет", "None")) + " ›", () ->
+                        host.showOverlay(buildWallpaperOverlay(ctx, host), null));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Акцентный цвет", "Accent color"),
+                Prefs.accentName(prefs.getAccentId()), () -> {
+                    prefs.setAccentId((prefs.getAccentId() + 1) % Prefs.ACCENT_COUNT);
+                    Ui.applyAccent(prefs);
+                    host.rebuildTopModules();
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
 
         addToggleRow(ctx, list, true,
                 I18n.t("Подсветка в цвет карточки", "Reactive focus aura"),
@@ -103,10 +124,19 @@ public final class SettingsOverlay {
                     host.showOverlay(build(ctx, host), null);
                 });
 
+        addToggleRow(ctx, list, true,
+                I18n.t("Скрыть подписи карточек", "Hide card labels (posters)"),
+                prefs.isHideCardLabels(), () -> {
+                    prefs.setHideCardLabels(!prefs.isHideCardLabels());
+                    host.rebuildAppSections(null);
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        int curCols = prefs.getColumns();
         addValueRow(ctx, list, true,
                 I18n.t("Колонок в сетке", "Grid columns"),
-                String.valueOf(prefs.getColumns()), () -> {
-                    int next = prefs.getColumns() == 6 ? 4 : prefs.getColumns() + 1;
+                curCols == 3 ? I18n.t("3 (Крупный)", "3 (Large)") : String.valueOf(curCols), () -> {
+                    int next = curCols >= 6 ? 3 : curCols + 1;
                     prefs.setColumns(next);
                     host.rebuildAppSections(null);
                     host.showOverlay(build(ctx, host), null);
@@ -211,10 +241,24 @@ public final class SettingsOverlay {
         } else {
             mappedBadge = I18n.t("Не заданы", "None");
         }
+        boolean keySvcWarn = !keyBindings.isEmpty() && !HappToggleService.isServiceEnabled(ctx);
         addValueRow(ctx, list, false,
                 I18n.t("Кнопки пульта", "Remote hotkeys"),
-                mappedBadge + " ›",
+                (keySvcWarn ? "⚠ " : "") + mappedBadge + " ›",
                 () -> host.showOverlay(buildKeyMapperOverlay(ctx, host), null));
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Цифры 1–9 (Избранное) и 0 (VPN)", "Digits 1–9 (Favorites) & 0 (VPN)"),
+                prefs.isDigitShortcuts(), () -> {
+                    prefs.setDigitShortcuts(!prefs.isDigitShortcuts());
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addValueRow(ctx, list, true,
+                I18n.t("Родительский замок (PIN)", "Parental PIN lock"),
+                (prefs.hasParentalPin() ? I18n.t("Вкл (4 стрелки)", "On (4 arrows)") : I18n.t("Выкл", "Off")) + " ›",
+                () -> host.showOverlay(PinLockOverlay.buildSetup(ctx, host,
+                        () -> host.showOverlay(build(ctx, host), null)), null));
 
         String[] langLabels = {I18n.t("Авто", "Auto"), "Русский", "English"};
         addValueRow(ctx, list, true, I18n.t("Язык / Language", "Language / Язык"),
@@ -246,11 +290,12 @@ public final class SettingsOverlay {
         addValueRow(ctx, list, true, I18n.t("Восстановить из копии", "Import settings JSON"), "JSON", () -> {
             if (SettingsBackup.importSettings(ctx, prefs)) {
                 I18n.apply(prefs);
+                Ui.applyAccent(prefs);
                 host.reloadKeyBindings();
                 host.applyShellPadding();
                 host.applyThemeBackground();
                 host.rebuildTopModules();
-                host.rebuildAppSections(null);
+                host.reloadApps(null);
                 Toast.makeText(ctx, I18n.t("Настройки восстановлены", "Settings restored"), Toast.LENGTH_SHORT).show();
                 host.dismissOverlay();
             } else {
@@ -259,16 +304,161 @@ public final class SettingsOverlay {
             }
         });
 
-        addValueRow(ctx, list, true, I18n.t("Проверить обновления", "Check for updates"),
-                "v" + SettingsBackup.CURRENT_VERSION, () ->
-                        SettingsBackup.checkUpdatesAsync(msg ->
-                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()));
+        addValueRow(ctx, list, true, I18n.t("Проверить обновления (OTA)", "Check for updates (OTA)"),
+                "v" + SettingsBackup.CURRENT_VERSION, () -> {
+                    Toast.makeText(ctx, I18n.t("Проверяем GitHub Releases...", "Checking GitHub Releases..."),
+                            Toast.LENGTH_SHORT).show();
+                    SettingsBackup.checkUpdatesDetailedAsync(info -> {
+                        if (info.ok && info.hasUpdate) {
+                            host.showOverlay(buildUpdateOverlay(ctx, host, info), null);
+                        } else {
+                            Toast.makeText(ctx, info.message, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                });
 
         addValueRow(ctx, list, true, I18n.t("Мастер быстрой настройки", "Setup wizard"), "›", () ->
                 host.showOverlay(SetupOverlay.buildWizard(ctx, host), null));
 
         addValueRow(ctx, list, true, I18n.t("Откат и удаление AirTV", "Rollback & uninstall AirTV"), "›", () ->
                 host.showOverlay(SetupOverlay.buildRollbackOverlay(ctx, host), null));
+
+        first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildWallpaperOverlay(Context ctx, MainActivity host) {
+        Prefs prefs = host.getPrefs();
+        boolean hasWall = !prefs.getWallpaperPath().isEmpty();
+
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 22), Ui.dp(ctx, 20), Ui.dp(ctx, 22), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 500), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 18.5f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), Ui.dp(ctx, 4));
+        title.setText(I18n.t("Свои обои", "Custom wallpaper"));
+        panel.addView(title);
+
+        TextView sub = new TextView(ctx);
+        sub.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(sub, 12.5f);
+        sub.setTextColor(Ui.COLOR_TEXT_SECONDARY);
+        sub.setPadding(Ui.dp(ctx, 12), 0, Ui.dp(ctx, 12), Ui.dp(ctx, 12));
+        sub.setText(I18n.t("Автоматическая тёмная виньетка сохранит чёткость часов и карточек",
+                "Automatic cinema vignette keeps clock and tiles crisp"));
+        panel.addView(sub);
+
+        View first = addValueRow(ctx, panel, false,
+                I18n.t("Загрузить фото с телефона (QR)", "Upload photo from phone (QR)"),
+                "Wi-Fi ›", () -> host.showOverlay(WebConfigOverlay.build(ctx, host), null));
+
+        addValueRow(ctx, panel, true,
+                I18n.t("Взять из Download/airtv-wallpaper.jpg", "Load Download/airtv-wallpaper.jpg"),
+                "USB/Файлы", () -> {
+                    File pub = ObsidianBackdropView.findPublicWallpaperFile();
+                    if (pub != null) {
+                        prefs.setWallpaperPath(pub.getAbsolutePath());
+                        host.applyThemeBackground();
+                        Toast.makeText(ctx, I18n.t("Обои применены", "Wallpaper applied"), Toast.LENGTH_SHORT).show();
+                        host.showOverlay(build(ctx, host), null);
+                    } else {
+                        Toast.makeText(ctx, I18n.t("Положите файл airtv-wallpaper.jpg в папку Download",
+                                "Place airtv-wallpaper.jpg in TV Downloads folder"), Toast.LENGTH_LONG).show();
+                    }
+                });
+
+        if (hasWall) {
+            addValueRow(ctx, panel, true,
+                    I18n.t("Сбросить обои (вернуть тему)", "Clear wallpaper (restore theme)"),
+                    "", () -> {
+                        File f = new File(ctx.getFilesDir(), "custom_wallpaper.img");
+                        if (f.exists()) f.delete();
+                        prefs.setWallpaperPath("");
+                        host.applyThemeBackground();
+                        Toast.makeText(ctx, I18n.t("Обои сброшены", "Wallpaper cleared"), Toast.LENGTH_SHORT).show();
+                        host.showOverlay(build(ctx, host), null);
+                    });
+        }
+
+        addValueRow(ctx, panel, true, I18n.t("Назад", "Back"), "", () ->
+                host.showOverlay(build(ctx, host), null));
+
+        first.post(first::requestFocus);
+        return backdrop;
+    }
+
+    private static View buildUpdateOverlay(Context ctx, MainActivity host, SettingsBackup.UpdateInfo info) {
+        FrameLayout backdrop = new FrameLayout(ctx);
+        backdrop.setBackgroundColor(0xCC000000);
+        backdrop.setClickable(true);
+        backdrop.setOnClickListener(v -> host.dismissOverlay());
+
+        LinearLayout panel = new LinearLayout(ctx);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.createPanelBackground(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 24), Ui.dp(ctx, 20), Ui.dp(ctx, 24), Ui.dp(ctx, 18));
+        panel.setClickable(true);
+
+        int panelW = Math.min(Ui.dp(ctx, 520), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        backdrop.addView(panel, lp);
+
+        TextView title = new TextView(ctx);
+        title.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(title, 19f);
+        title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        title.setText(I18n.t("Доступно обновление AirTV v", "Update available: AirTV v") + info.latestVersion);
+        panel.addView(title);
+
+        String notes = info.releaseNotes;
+        if (notes.length() > 320) notes = notes.substring(0, 320).trim() + "…";
+        TextView sub = new TextView(ctx);
+        sub.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(sub, 12.8f);
+        sub.setTextColor(Ui.COLOR_TEXT_SECONDARY);
+        sub.setLineSpacing(Ui.dpf(ctx, 3), 1f);
+        sub.setText(notes.isEmpty()
+                ? I18n.t("Нажмите кнопку ниже — APK скачается с GitHub и откроется системный установщик.",
+                        "Press below to download the signed APK from GitHub and launch the installer.")
+                : notes);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = Ui.dp(ctx, 8);
+        sLp.bottomMargin = Ui.dp(ctx, 16);
+        panel.addView(sub, sLp);
+
+        View first = addValueRow(ctx, panel, false,
+                I18n.t("Скачать и установить v", "Download & install v") + info.latestVersion,
+                "OTA ›", () -> {
+                    Toast.makeText(ctx, I18n.t("Скачиваем обновление...", "Downloading update..."),
+                            Toast.LENGTH_SHORT).show();
+                    SettingsBackup.downloadAndInstallUpdateAsync(ctx, info.apkUrl, (ok, msg) -> {
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+                        if (ok) host.dismissOverlay();
+                    });
+                });
+
+        addValueRow(ctx, panel, true, I18n.t("Позже", "Later"), "", () ->
+                host.showOverlay(build(ctx, host), null));
 
         first.post(first::requestFocus);
         return backdrop;

@@ -4,6 +4,8 @@
 
 <br>
 
+<p><b>Русский</b> &nbsp;|&nbsp; <a href="README.en.md">English</a></p>
+
 ### Ультралёгкий кинематографический лаунчер для Android TV / Google TV
 
 Создан с нуля на чистой Java для телевизоров и приставок с **1 ГБ ОЗУ** —  
@@ -11,9 +13,12 @@
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Скачать-v3.3.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v3.3.0" />
+    <img src="https://img.shields.io/badge/Скачать-v4.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.0.0" />
   </a>
-  <img src="https://img.shields.io/badge/APK-~197%20КБ-14161B?style=for-the-badge" alt="APK Size 197 KB" />
+  <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
+  </a>
+  <img src="https://img.shields.io/badge/APK-225%20КБ-14161B?style=for-the-badge" alt="APK Size 225 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -23,7 +28,7 @@
 <p>
   <a href="#галерея-интерфейса">Галерея</a> •
   <a href="#возможности">Возможности</a> •
-  <a href="#7-тем-оформления">Темы</a> •
+  <a href="#7-тем-и-свои-обои">Темы и обои</a> •
   <a href="#установка-и-откат-в-1-клик">Установка и откат</a> •
   <a href="#частые-вопросы">FAQ</a> •
   <a href="#сборка-из-исходников">Сборка</a> •
@@ -37,7 +42,7 @@
 <div align="center">
   <img src="docs/screenshots/home-winter.png" alt="AirTV Launcher — главный экран на Xiaomi Mi TV" width="96%" />
   <br>
-  <sub><i>Главный экран на Xiaomi Mi TV (Android 11, 1.4 ГБ ОЗУ): тема «Зимняя ночь», встроенный шрифт Manrope, 654 МБ свободно.</i></sub>
+  <sub><i>Главный экран на Xiaomi Mi TV (Android 11, 1.4 ГБ ОЗУ): тема «Зимняя ночь», встроенный шрифт Manrope, 650+ МБ свободно.</i></sub>
 </div>
 
 <br>
@@ -46,12 +51,12 @@
 
 На телевизорах с 1–1.5 ГБ оперативной памяти штатный лаунчер Android TV / Google TV занимает до 250 МБ ОЗУ и тормозит из-за рекламных баннеров и бесконечных рекомендаций. **AirTV** написан с нуля напрямую под чистый Android SDK (`aapt2 → javac → d8`), не содержит ни одной сторонней библиотеки и полностью засыпает до `0% CPU`, когда вы смотрите фильм или играете.
 
-| Параметр | AirTV Launcher 3.3 | Штатный Android TV / Google TV |
+| Параметр | AirTV Launcher 4.0 | Штатный Android TV / Google TV |
 | :--- | :--- | :--- |
-| **Размер APK** | **197 КБ** *(включая вариативный шрифт Manrope)* | 60 – 150+ МБ |
-| **Память ОЗУ** | **~27–33 МБ** *(Java Heap ~2.7 МБ)* | 80 – 250+ МБ |
+| **Размер APK** | **~225 КБ** *(включая шрифт Manrope, QR-кодер и Wi-Fi сервер)* | 60 – 150+ МБ |
+| **Память ОЗУ** | **~27–46 МБ PSS** *(Java Heap ~3.8 МБ)* | 80 – 250+ МБ |
 | **Сторонние зависимости** | **0** *(чистая Java 11, без Gradle / AndroidX / Kotlin)* | Play Services, реклама, телеметрия |
-| **Нагрузка в фоне** | **0% CPU** при просмотре видео и игр | Постоянная фоновая подгрузка лент |
+| **Нагрузка в фоне** | **0% CPU** и **0 открытых портов** вне настройки | Постоянная фоновая подгрузка лент |
 | **Совместимость** | **Android TV / Google TV / AOSP 8.0 – 15+** *(API 26–35+)* | Привязка к конкретной прошивке |
 
 ---
@@ -67,14 +72,24 @@
       <br><sub><b>Живая галерея из 7 тем</b> — мгновенный предпросмотр <code>◀ ▶</code> прямо за часами</sub>
     </td>
     <td align="center" width="50%">
+      <img src="docs/screenshots/web-qr.png" alt="Настройка с телефона по QR-коду" />
+      <br><sub><b>Настройка с телефона по Wi-Fi (QR)</b> — обои, темы, город и переименование со смартфона</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="docs/screenshots/happ-switch.png" alt="Живая карточка-тумблер Happ VPN" />
-      <br><sub><b>Живая карточка-тумблер Happ / VPN</b> — тихое вкл/выкл в 1 клик без открытия окна</sub>
+      <br><sub><b>Живая карточка-тумблер Happ / VPN</b> — тихое вкл/выкл в 1 клик + проверка IP и страны</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/weather.png" alt="Почасовая погода и прогноз на 5 дней" />
+      <br><sub><b>Почасовая + 5-дневная погода</b> — Open-Meteo без ключа и автоопределение города по IP</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/studio-cards.png" alt="Единый тёмный стиль карточек" />
-      <br><sub><b>Студийный тёмный стиль карточек</b> — векторные карточки и авто-приглушение белых баннеров</sub>
+      <br><sub><b>25+ студийных тёмных карточек</b> — единый стиль + авто-приглушение ярких баннеров</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/remote-keys.png" alt="Мульти-переназначение кнопок пульта" />
@@ -83,12 +98,12 @@
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/weather.png" alt="Погода в стиле Apple Weather" />
-      <br><sub><b>Погода (Open-Meteo, без ключа)</b> — пропорциональная шкала мин/макс температур</sub>
+      <img src="docs/screenshots/system-power.png" alt="Память, Bluetooth и питание" />
+      <br><sub><b>Память, Bluetooth и питание</b> — наушники, геймпады, OLED-часы, режим сна и перезагрузка</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/settings.png" alt="Обсидиановая шторка настроек" />
-      <br><sub><b>Цельные обсидиановые меню</b> — физические мини-тумблеры и отступы Overscan</sub>
+      <br><sub><b>Обсидиановые настройки</b> — 5 акцентов, 3–6 колонок, PIN-замок и OTA-обновления</sub>
     </td>
   </tr>
 </table>
@@ -100,23 +115,25 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>Дизайн и типографика</h3>
+      <h3>Дизайн, темы и кастомизация</h3>
       <ul>
-        <li><b>Встроенный шрифт Manrope</b> (OFL 1.1) — лёгкие табличные цифры для часов и чистая кириллица.</li>
-        <li><b>Адаптивная ТВ-сетка <code>960×540</code></b> — идеальные пропорции на 720p, 1080p, 4K и любых китайских приставках.</li>
-        <li><b>Режим Overscan</b> — увеличенные безопасные поля для старых телевизоров.</li>
-        <li><b>Единый тёмный стиль карточек</b> — студийные обложки для YouTube, SmartTube, Google Play, Send Files to TV, Lampa, TorrServe, Настроек, Часов, Файлов, Live TV и Проигрывателя.</li>
-        <li><b>Живая сортировка</b> — перестановка избранного стрелками <code>◀ ▶</code> прямо на главном экране.</li>
+        <li><b>Настройка со смартфона (QR + Wi-Fi)</b> — встроенный HTTP-сервер с одноразовым токеном запускается <i>только</i> при открытии QR-окна (<code>0% CPU</code> после закрытия).</li>
+        <li><b>Свои обои</b> — загрузка фото с телефона или из <code>Download/airtv-wallpaper.jpg</code> с автоматической тёмной кинематографической виньеткой.</li>
+        <li><b>5 акцентных цветов</b> — <i>Изумруд</i>, <i>Шампанское</i>, <i>Ледяной синий</i>, <i>Тёплый янтарь</i> и <i>Монохром</i>.</li>
+        <li><b>Сетка 3–6 колонок + чистые постеры</b> — крупный режим <code>3 колонки</code> для 32" ТВ и родителей, скрытие подписей карточек и <b>переименование любого приложения</b>.</li>
+        <li><b>25+ студийных тёмных карточек</b> — YouTube, SmartTube, Иви, Okko, Wink, KION, Rutube, Premier, Start, Plex, Jellyfin, Kodi, VLC, TiviMate, OTT Navigator, Lampa, TorrServe, RuStore, AmneziaVPN, ByeDPI, WireGuard, v2rayNG, Hiddify, NekoBox и др.</li>
+        <li><b>Встроенный шрифт Manrope</b> (OFL 1.1), DPI-независимая ТВ-сетка <code>960×540</code> и режим <b>Overscan</b>.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Управление, VPN и комфорт</h3>
+      <h3>Управление, VPN, семья и OTA</h3>
       <ul>
-        <li><b>Happ / VPN в 1 клик</b> — физический тумблер прямо на карточке и статус в верхней панели; тихое переключение без открытия окна (<code>happ://connect_without_ui</code>).</li>
-        <li><b>Мульти-кнопки пульта</b> — назначайте сколько угодно ненужных клавиш на VPN, медиа, Яндекс Музыку, HDMI, темы или любое приложение + запасной режим <i>«Удержание Назад → VPN»</i>.</li>
-        <li><b>Умный авто-мини-плеер</b> — невидим в простое, появляется с обложкой и <code>⏮ ⏯ ⏭</code> только при фоновой музыке.</li>
-        <li><b>Входы HDMI / AV</b>, <b>погода Open-Meteo</b>, монитор ОЗУ, тихий индикатор обрыва Wi-Fi и <b>OLED-ночные часы</b>.</li>
-        <li><b>Безопасный откат и бэкап</b> — встроенный Локальный ADB, Мастер запуска, JSON-бэкап и двуязычность <b>RU / EN</b>.</li>
+        <li><b>Обновления по воздуху (OTA)</b> — 1 клик в <code>⚙ → Проверить обновления</code>: скачивает подписанный APK с GitHub Releases и запускает установщик прямо на ТВ.</li>
+        <li><b>Happ / VPN в 1 клик + проверка IP</b> — живой тумблер на карточке, тихий диплинк <code>happ://connect_without_ui</code>, автоподхват Amnezia/WireGuard/ByeDPI и показ внешнего IP/страны.</li>
+        <li><b>Мульти-кнопки пульта + цифры 1–9</b> — переназначение любого числа кнопок (<code>keyCode + scanCode</code>), быстрый запуск Избранного цифрами <code>1–9</code> (<code>0</code> = Happ VPN) и <i>«Удержание Назад → VPN»</i>.</li>
+        <li><b>Родительский замок (PIN из 4 стрелок)</b> — защита Настроек, Тем и меню карточек комбинацией стрелок <code>▲ ▼ ◀ ▶</code> на пульте.</li>
+        <li><b>Умные авто-модули</b> — скрытый в покое <b>мини-плеер</b>, авто-появляющаяся кнопка <b>USB</b> при подключении флешки, <b>Bluetooth / Сон / Перезагрузка</b>, <b>HDMI / AV</b>, <b>почасовая погода + город по IP</b> и <b>OLED-ночные часы</b>.</li>
+        <li><b>Безопасный откат и бэкап</b> — встроенный Локальный ADB, JSON-бэкап (на ТВ и со смартфона) и двуязычность <b>RU / EN</b>.</li>
       </ul>
     </td>
   </tr>
@@ -124,7 +141,7 @@
 
 ---
 
-## 7 тем оформления
+## 7 тем и свои обои
 
 Открываются через **`⚙ Настройки → Темы оформления`** или **долгим `OK` прямо на `⚙`**. Перелистывание `◀ ▶` показывает живую анимацию на весь экран в реальном времени; при запуске любого приложения анимация мгновенно ставится на паузу (`0% CPU`).
 
@@ -137,17 +154,20 @@
 | **Тёплый камин** | Мягкий ночной отблеск очага и поднимающиеся угольки |
 | **Звёздное небо** | Ночное звёздное небо с редкой падающей звездой |
 | **Чистый чёрный OLED** | Статичный `#000000` без анимации — максимальный контраст на OLED |
+| **Свои обои** | Любое фото с телефона (QR) или из `Download/airtv-wallpaper.jpg` с кинематографической виньеткой |
 
 ---
 
 ## Установка и откат в 1 клик
 
-### Способ 1 — Через ПК (Windows, рекомендуется)
+### Способ 1 — Через ПК (Windows, macOS или Linux — рекомендуется)
 
-1. Скачайте **`AirTV-Launcher-3.3.0.zip`** со страницы [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) и распакуйте архив.
+1. Скачайте **`AirTV-Launcher-4.0.0.zip`** со страницы [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) и распакуйте архив.
 2. На телевизоре включите отладку по сети:  
    *Настройки → Настройки устройства → Об устройстве → 7 раз нажмите «Сборка» → Для разработчиков → Отладка по USB / сети*.
-3. Запустите **`AirTV-Manager.bat`** *(скрипт **сам скачает официальный `adb` от Google**, если его нет на ПК)* и введите IP телевизора:
+3. Запустите менеджер *(скрипт **сам скачает официальный `adb` от Google**, если его нет)*:
+   - **Windows:** двойной клик по **`AirTV-Manager.bat`**
+   - **macOS / Linux:** `chmod +x AirTV-Manager.sh && ./AirTV-Manager.sh`
 
 ```text
   [1] Установить AirTV Launcher (с резервной копией штатного лаунчера)
@@ -158,7 +178,7 @@
 
 ### Способ 2 — Прямо на телевизоре без ПК
 
-Установите **`airtv-launcher.apk`** с флешки или через *Send Files to TV*. При первом запуске откроется 3-шаговый **Мастер настройки**, который умеет назначить AirTV домашним экраном и безопасно откатиться назад через встроенный **Локальный ADB** прямо с пульта ТВ (`⚙ → Откат и удаление AirTV`).
+Установите **`airtv-launcher.apk`** с флешки или через *Send Files to TV*. При первом запуске откроется 3-шаговый **Мастер настройки** с автоопределением города по IP, назначением AirTV домашним экраном и безопасным откатом через встроенный **Локальный ADB** прямо с пульта ТВ (`⚙ → Откат и удаление AirTV`). Все последующие версии можно устанавливать в 1 клик через встроенный **OTA-апдейтер**.
 
 ---
 
@@ -167,25 +187,31 @@
 <details>
 <summary><b>Как полностью вернуть стандартный экран Android TV, если не понравится?</b></summary>
 <br>
-В любой момент выберите <b><code>[3] Полный откат</code></b> в <code>AirTV-Manager.bat</code> на ПК или откройте <b><code>⚙ Настройки → Откат и удаление AirTV</code></b> прямо на телевизоре. Штатный лаунчер (Google TV / Android TV / Xiaomi / TCL / Sony) полностью включится обратно, а AirTV удалится без следа. Никакие системные приложения при установке не удаляются — используется только обратимое <code>pm disable-user --user 0</code>.
+В любой момент выберите <b><code>[3] Полный откат</code></b> в <code>AirTV-Manager.bat</code> / <code>AirTV-Manager.sh</code> или откройте <b><code>⚙ Настройки → Откат и удаление AirTV</code></b> прямо на телевизоре. Штатный лаунчер (Google TV / Android TV / Xiaomi / TCL / Sony) полностью включится обратно, а AirTV удалится без следа. Используется только обратимое <code>pm disable-user --user 0</code>.
+</details>
+
+<details>
+<summary><b>Как настроить телевизор с телефона?</b></summary>
+<br>
+Откройте <b><code>⚙ Настройки → Настройка с телефона (QR)</code></b> и наведите камеру смартфона в той же Wi-Fi сети. Откроется тёмная веб-панель с темами, загрузкой своих обоев, поиском города, переименованием приложений и бэкапом JSON. Если на телевизоре в этот момент активен VPN, временно выключите его на минуту, чтобы смартфон смог подключиться по локальному IP. Как только вы закроете QR-окно на ТВ, сервер мгновенно остановится (<code>0% CPU</code>, порт закрыт).
 </details>
 
 <details>
 <summary><b>Как переназначить фирменные кнопки пульта (Netflix / Prime / Mi / цветные)?</b></summary>
 <br>
-Откройте <b><code>⚙ Настройки → Кнопки пульта</code></b>. Если сверху горит оранжевый статус, нажмите <i>«Включить службу кнопок (в 1 клик)»</i> (при установке через <code>AirTV-Manager.bat</code> служба уже включена автоматически). Затем нажмите <b><code>+ Добавить кнопку пульта</code></b>, нажмите нужную клавишу и выберите действие. Поддерживается любое количество кнопок, включая клавиши с <code>keyCode = 0</code> (по аппаратному <code>scanCode</code>).
+Откройте <b><code>⚙ Настройки → Кнопки пульта</code></b>. Если сверху горит оранжевый статус, нажмите <i>«Включить службу кнопок (в 1 клик)»</i> (при установке через <code>AirTV-Manager</code> служба уже включена). Затем нажмите <b><code>+ Добавить кнопку пульта</code></b>, нажмите нужную клавишу и выберите действие. Поддерживается любое количество кнопок, включая клавиши с <code>keyCode = 0</code> (по аппаратному <code>scanCode</code>), а также цифровые кнопки <code>1–9</code> (запуск Избранного) и <code>0</code> (Happ VPN).
 </details>
 
 <details>
 <summary><b>Как работает тихое переключение Happ VPN в 1 клик?</b></summary>
 <br>
-AirTV использует официальные фоновые диплинки Happ (<code>happ://connect_without_ui</code> и <code>happ://disconnect_without_ui</code>) и следит за активным VPN-туннелем через <code>ConnectivityManager.NetworkCallback</code>. Переключение происходит мгновенно без открытия окна приложения, без специальных прав и без расхода батареи/CPU.
+AirTV использует официальные фоновые диплинки Happ (<code>happ://connect_without_ui</code> и <code>happ://disconnect_without_ui</code>) и следит за активным VPN-туннелем через <code>ConnectivityManager.NetworkCallback</code>. Переключение происходит мгновенно без открытия окна приложения; при долгом нажатии <code>OK</code> на кнопке VPN доступна проверка внешнего IP и страны.
 </details>
 
 <details>
 <summary><b>Как перенести настройки на второй телевизор?</b></summary>
 <br>
-Откройте <b><code>⚙ Настройки → Сохранить резервную копию</code></b> — файл сохранится в <code>Download/airtv-backup.json</code>. Скопируйте его в папку <code>Download</code> на другом ТВ и нажмите <b><code>Восстановить из копии</code></b>.
+Откройте <b><code>⚙ Настройки → Сохранить резервную копию</code></b> (или скачайте JSON прямо с телефона через QR-панель). На втором ТВ нажмите <b><code>Восстановить из копии</code></b> — перенесутся темы, акценты, порядок избранного, переименования приложений, город погоды и назначенные кнопки пульта.
 </details>
 
 ---
@@ -204,22 +230,29 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1 -Release
 
 ```text
 src/com/airtv/launcher/
-├── MainActivity.java            # Главный экран, D-Pad фокус, слои и шторки
-├── ObsidianBackdropView.java    # 7 тем оформления (0% CPU в фоне)
+├── MainActivity.java            # Главный экран, D-Pad/цифры 1–9, PIN-проверка, шторки
+├── ObsidianBackdropView.java    # 7 тем оформления + движок своих обоев (0% CPU в фоне)
 ├── ThemeOverlay.java            # Живая галерея предпросмотра тем
-├── AppTileView.java             # Карточки, живая сортировка ◀ ▶ и VPN-тумблер
-├── CardArtwork.java             # Студийные векторные карточки и авто-приглушение
-├── VpnModule.java               # Happ VPN в 1 клик и NetworkCallback
+├── AppTileView.java             # Карточки, чистые постеры, живая сортировка ◀ ▶ и VPN-тумблер
+├── CardArtwork.java             # 25+ студийных тёмных карточек и авто-приглушение баннеров
+├── WebConfigServer.java         # On-demand Wi-Fi HTTP-сервер настройки со смартфона
+├── WebConfigOverlay.java        # ТВ-шторка QR-кода (автостоп сервера при закрытии)
+├── QrCodeView.java              # Чистый ISO/IEC 18004 QR-кодер с Reed-Solomon GF(256)
+├── PinLockOverlay.java          # Родительский PIN-замок из 4 стрелок пульта
+├── AirFileProvider.java         # Zero-AndroidX ContentProvider для OTA-установки APK
+├── VpnModule.java               # Happ VPN в 1 клик, NetworkCallback, автопоиск VPN и IP-чек
 ├── HappToggleService.java       # Глобальный перехват кнопок пульта (keyCode + scanCode)
 ├── MediaControlHub.java         # Event-driven MediaSession контроллер
 ├── MusicModule.java             # Умный авто-мини-плеер на главном экране
-├── WeatherService.java          # Open-Meteo (без API-ключа) + геокодер городов
-├── WeatherOverlay.java          # Прогноз со шкалой мин/макс температур
+├── UsbModule.java               # Авто-появляющаяся кнопка USB-накопителей
+├── RamModule.java               # Монитор ОЗУ, Bluetooth, Wi-Fi, OLED-часы, Сон и Перезагрузка
+├── WeatherService.java          # Open-Meteo (почасовая + 5 дней) + IP-геолокация города
+├── WeatherOverlay.java          # Почасовая лента и 5-дневная шкала температур
 ├── InputsModule.java            # Аппаратные входы HDMI / AV (TvInputManager)
 ├── LocalAdb.java                # Чистый Java-клиент локального ADB (RSA-2048)
-├── SetupOverlay.java            # Мастер первого запуска и 1-клик откат
-├── SettingsOverlay.java         # Цельные меню с мини-тумблерами и редактором кнопок
-├── SettingsBackup.java          # JSON бэкап/восстановление и проверка обновлений
+├── SetupOverlay.java            # Мастер первого запуска (IP-город) и 1-клик откат
+├── SettingsOverlay.java         # Цельные меню с мини-тумблерами, OTA, обоями и PIN
+├── SettingsBackup.java          # JSON бэкап/восстановление + OTA-загрузчик GitHub Releases
 └── IdleClockOverlay.java        # OLED-ночные часы со сдвигом пикселей
 ```
 
@@ -233,6 +266,6 @@ src/com/airtv/launcher/
 
 <br>
 
-<sub><b>AirTV Launcher</b> · Apache License 2.0 · <a href="CHANGELOG.md">История версий</a> · <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">Скачать последний релиз</a></sub>
+<sub><b>AirTV Launcher</b> · Apache License 2.0 · <a href="CHANGELOG.md">История версий</a> · <a href="README.en.md">English</a> · <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">Скачать последний релиз</a></sub>
 
 </div>

@@ -47,7 +47,26 @@ public final class SetupOverlay {
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View searchRow = addSheetRow(ctx, list, false,
+        View autoRow = addSheetRow(ctx, list, false,
+                I18n.t("Определить мой город по IP (1 клик)", "Auto-detect my city by IP (1-click)"),
+                I18n.t("Без ввода", "Instant"), () -> {
+                    Toast.makeText(ctx, I18n.t("Определяем город...", "Detecting city..."),
+                            Toast.LENGTH_SHORT).show();
+                    host.getWeatherService().detectCityAsync(res -> {
+                        if (res == null || res.isEmpty()) {
+                            Toast.makeText(ctx, I18n.t("Не удалось определить — выберите вручную", "Could not detect — choose manually"),
+                                    Toast.LENGTH_SHORT).show();
+                        } else {
+                            WeatherService.CityResult c = res.get(0);
+                            prefs.setWeatherLocation(c.name, c.lat, c.lon);
+                            host.getWeatherModule().refresh(true);
+                            Toast.makeText(ctx, c.name, Toast.LENGTH_SHORT).show();
+                            host.showOverlay(buildStep2Backdrop(ctx, host), null);
+                        }
+                    });
+                });
+
+        addSheetRow(ctx, list, true,
                 I18n.t("Найти другой город...", "Search any city..."),
                 I18n.t("Поиск по всему миру", "Worldwide"), () ->
                         host.showOverlay(WeatherOverlay.buildCityPicker(ctx, host, host.getWeatherService(), c -> {
@@ -69,7 +88,7 @@ public final class SetupOverlay {
                 I18n.t("Настроить позже", "Later"), () ->
                         host.showOverlay(buildStep2Backdrop(ctx, host), null));
 
-        searchRow.post(searchRow::requestFocus);
+        autoRow.post(autoRow::requestFocus);
         return backdrop;
     }
 

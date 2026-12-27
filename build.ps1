@@ -99,8 +99,8 @@ $LinkArgs = @(
     "--java", $GenDir,
     "--min-sdk-version", "26",
     "--target-sdk-version", "35",
-    "--version-code", "7",
-    "--version-name", "3.3.0",
+    "--version-code", "8",
+    "--version-name", "4.0.0",
     "-o", $UnalignedApk
 )
 if (Test-Path $AssetsDir) { $LinkArgs += @("-A", $AssetsDir) }
@@ -122,16 +122,17 @@ if ($Release) {
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 Write-Host "[4/5] Dexing bytecode with d8 (min-api 26)..."
-$ClassFiles = @(Get-ChildItem $ObjDir -Filter "*.class" -Recurse | ForEach-Object { $_.FullName })
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ClassesJar = Join-Path $BuildDir "classes.jar"
+[System.IO.Compression.ZipFile]::CreateFromDirectory($ObjDir, $ClassesJar)
 $D8Args = @("--min-api", "26", "--lib", $AndroidJar, "--output", $DexDir)
 if ($Release) { $D8Args += "--release" }
-$D8Args += $ClassFiles
+$D8Args += $ClassesJar
 & $D8 @D8Args
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 Write-Host "[5/5] Packaging, aligning, and signing APK..."
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $Zip = [System.IO.Compression.ZipFile]::Open($UnalignedApk, [System.IO.Compression.ZipArchiveMode]::Update)
 try {
     Get-ChildItem $DexDir -Filter "*.dex" | ForEach-Object {

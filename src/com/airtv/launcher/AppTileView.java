@@ -85,7 +85,7 @@ public final class AppTileView extends View {
         this.cardW = cardW;
         this.cardH = cardH;
         this.pad = Ui.dp(context, 6);
-        this.labelAreaH = Ui.dp(context, 25);
+        this.labelAreaH = (prefs != null && prefs.isHideCardLabels()) ? Ui.dp(context, 8) : Ui.dp(context, 25);
         this.cornerRadius = Ui.dpf(context, 13);
         this.focusStrokeW = Ui.dpf(context, 1.6f);
         this.liftPx = Ui.dpf(context, 7);
@@ -106,7 +106,7 @@ public final class AppTileView extends View {
         moveBadgePaint.setTypeface(Ui.FONT_MEDIUM);
         moveBadgePaint.setTextSize(Ui.dpf(context, 11.5f));
         moveBadgePaint.setTextAlign(Paint.Align.CENTER);
-        moveBadgePaint.setColor(Ui.COLOR_ACCENT_GREEN);
+        moveBadgePaint.setColor(Ui.COLOR_ACCENT);
 
         setOnClickListener(v -> {
             if (listener != null) listener.onTileClick(app, this);
@@ -346,7 +346,7 @@ public final class AppTileView extends View {
         // Two-tone overhead studio specular rim on focus (bright top bevel -> softer bottom edge)
         if (moveMode) {
             borderPaint.setShader(null);
-            borderPaint.setColor(Ui.COLOR_ACCENT_GREEN);
+            borderPaint.setColor(Ui.COLOR_ACCENT);
             borderPaint.setStrokeWidth(Ui.dpf(getContext(), 2.2f));
             canvas.drawRoundRect(borderRect, cornerRadius, cornerRadius, borderPaint);
         } else if (focusedState) {
@@ -364,9 +364,11 @@ public final class AppTileView extends View {
         }
 
         float textY = cardRect.bottom + Ui.dpf(getContext(), 16.5f);
+        boolean hideAllLabels = prefs != null && prefs.isHideCardLabels();
         if (moveMode) {
-            canvas.drawText("◀   OK   ▶", cardRect.centerX(), textY, moveBadgePaint);
-        } else if (!(focusedState && hideLabelOnFocus)) {
+            moveBadgePaint.setColor(Ui.COLOR_ACCENT);
+            canvas.drawText("◀   OK   ▶", cardRect.centerX(), cardRect.bottom - Ui.dpf(getContext(), 8f), moveBadgePaint);
+        } else if (!hideAllLabels && !(focusedState && hideLabelOnFocus)) {
             textPaint.setColor(focusedState ? Ui.COLOR_TEXT_PRIMARY : Ui.COLOR_TEXT_MUTED);
             canvas.drawText(ellipsizedLabel, 0, ellipsizedLabel.length(), cardRect.centerX(), textY, textPaint);
         }

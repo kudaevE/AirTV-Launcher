@@ -26,6 +26,18 @@ public final class WeatherService {
 
     private static final long CACHE_TTL_MS = 30L * 60L * 1000L;
 
+    public static final class HourForecast {
+        public final String hourLabel;
+        public final int code;
+        public final int tempC;
+
+        public HourForecast(String hourLabel, int code, int tempC) {
+            this.hourLabel = hourLabel;
+            this.code = code;
+            this.tempC = tempC;
+        }
+    }
+
     public static final class DayForecast {
         public final String dateIso;
         public final int code;
@@ -47,16 +59,18 @@ public final class WeatherService {
         public final int humidity;
         public final int windKmh;
         public final int code;
+        public final List<HourForecast> hours;
         public final List<DayForecast> days;
 
         public WeatherData(String city, int tempC, int feelsLikeC, int humidity,
-                           int windKmh, int code, List<DayForecast> days) {
+                           int windKmh, int code, List<HourForecast> hours, List<DayForecast> days) {
             this.city = city;
             this.tempC = tempC;
             this.feelsLikeC = feelsLikeC;
             this.humidity = humidity;
             this.windKmh = windKmh;
             this.code = code;
+            this.hours = hours;
             this.days = days;
         }
     }
@@ -153,6 +167,7 @@ public final class WeatherService {
                 String url = String.format(Locale.US,
                         "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
                                 + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m"
+                                + "&hourly=temperature_2m,weather_code"
                                 + "&daily=weather_code,temperature_2m_max,temperature_2m_min"
                                 + "&timezone=auto&forecast_days=5",
                         lat, lon);
@@ -252,6 +267,35 @@ public final class WeatherService {
             int wind = (int) Math.round(cur.optDouble("wind_speed_10m", 0));
             int code = cur.optInt("weather_code", 0);
 
+            String curTimeIso = cur.optString("time", "");
+            List<HourForecast> hours = new ArrayList<>();
+            JSONObject hourly = root.optJSONObject("hourly");
+            if (hourly != null) {
+                JSONArray hTimes = hourly.optJSONArray("time");
+                JSONArray hCodes = hourly.optJSONArray("weather_code");
+                JSONArray hTemps = hourly.optJSONArray("temperature_2m");
+                if (hTimes != null && hCodes != null && hTemps != null) {
+                    int startIdx = 0;
+                    if (curTimeIso.length() >= 13) {
+                        String curHourPrefix = curTimeIso.substring(0, 13);
+                        for (int i = 0; i < hTimes.length(); i++) {
+                            if (hTimes.optString(i, "").startsWith(curHourPrefix)) {
+                                startIdx = i + 2;
+                                break;
+                            }
+                        }
+                    }
+                    for (int k = 0; k < 6; k++) {
+                        int idx = startIdx + k * 3;
+                        if (idx >= hTimes.length()) break;
+                        String iso = hTimes.optString(idx, "");
+                        String hh = iso.length() >= 16 ? iso.substring(11, 16) : iso;
+                        hours.add(new HourForecast(hh, hCodes.optInt(idx, 0),
+                                (int) Math.round(hTemps.optDouble(idx, temp))));
+                    }
+                }
+            }
+
             List<DayForecast> days = new ArrayList<>();
             JSONObject daily = root.optJSONObject("daily");
             if (daily != null) {
@@ -270,8 +314,8 @@ public final class WeatherService {
                     }
                 }
             }
-            return new WeatherData(city != null && !city.isEmpty() ? city : "Погода",
-                    temp, feels, hum, wind, code, days);
+            return new WeatherData(city != null && !city.isEmpty() ? city : I18n.t("Погода", "Weather"),
+                    temp, feels, hum, wind, code, hours, days);
         } catch (Exception e) {
             return null;
         }

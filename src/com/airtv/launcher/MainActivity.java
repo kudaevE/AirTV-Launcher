@@ -52,6 +52,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     private WeatherService weatherService;
     private ModuleRegistry moduleRegistry;
     private NetModule netModule;
+    private UsbModule usbModule;
     private WeatherModule weatherModule;
     private VpnModule vpnModule;
     private MusicModule musicModule;
@@ -84,6 +85,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     private final List<AppTileView> activeTiles = new ArrayList<>();
     private List<AppModel> allApps = new ArrayList<>();
+    private List<AppModel> currentPinnedApps = new ArrayList<>();
     private boolean minimalExpanded;
     private boolean playedInitialEntrance;
     private String movingPackage = null;
@@ -137,12 +139,14 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
         prefs = new Prefs(this);
         I18n.apply(prefs);
+        Ui.applyAccent(prefs);
         reloadKeyBindings();
         appRepo = new AppRepository(this);
         weatherService = new WeatherService(prefs);
 
         moduleRegistry = new ModuleRegistry();
         netModule = new NetModule();
+        usbModule = new UsbModule();
         vpnModule = new VpnModule();
         vpnModule.setStateListener((active, busy) -> syncVpnTiles(active, busy, true));
         musicModule = new MusicModule();
@@ -150,6 +154,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         inputsModule = new InputsModule();
         ramModule = new RamModule();
         moduleRegistry.register(netModule);
+        moduleRegistry.register(usbModule);
         moduleRegistry.register(musicModule);
         moduleRegistry.register(vpnModule);
         moduleRegistry.register(weatherModule);
@@ -544,6 +549,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     public void applyThemeBackground() {
         backdropPreviewActive = false;
+        backdropView.loadCustomWallpaper(prefs.getWallpaperPath());
         backdropView.setStyle(prefs.getThemeId(), prefs.isReactiveGlow());
     }
 
@@ -602,6 +608,21 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             backdropView.startAnimation();
         }
         resetIdleTimer();
+    }
+
+    public void showIdleClockNow() {
+        if (idleClock != null && !idleClock.isShowing()) {
+            backdropView.stopAnimation();
+            idleClock.show(prefs.isClock24h());
+        }
+    }
+
+    public void runWithPinCheck(Context ctx, View returnFocus, Runnable action) {
+        if (prefs != null && prefs.hasParentalPin()) {
+            showOverlay(PinLockOverlay.buildVerify(ctx, this, action), returnFocus);
+        } else if (action != null) {
+            action.run();
+        }
     }
 
     public void reloadApps(String focusPkg) {
@@ -688,6 +709,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             AppModel m = visibleMap.get(pkg);
             if (m != null) pinnedApps.add(m);
         }
+        currentPinnedApps = pinnedApps;
 
         boolean hidePinned = prefs.isHidePinnedFromAll() && !pinnedApps.isEmpty();
         List<AppModel> gridApps = new ArrayList<>();
@@ -707,7 +729,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         int gridCardW = (usableW - gap * (cols - 1)) / cols - tilePad;
         int gridCardH = Math.round(gridCardW * 9f / 16f);
 
-        int favCols = Math.min(5, Math.max(4, cols));
+        int favCols = Math.min(5, Math.max(3, cols));
         int favCardW = (usableW - gap * (favCols - 1)) / favCols - tilePad;
         int favCardH = Math.round(favCardW * 9f / 16f);
 
@@ -836,6 +858,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         for (AppTileView tile : activeTiles) {
             tile.clearBitmapReference();
         }
+        backdropView.trimWallpaperMemory();
         appRepo.trimMemory();
         moduleRegistry.trimAll();
     }
@@ -866,7 +889,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     @Override
     public void onTileLongClick(AppModel app, View anchor) {
-        showOverlay(AppActionOverlay.build(this, this, app), anchor);
+        runWithPinCheck(this, anchor, () -> showOverlay(AppActionOverlay.build(this, this, app), anchor));
     }
 
     @Override
@@ -938,6 +961,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     public void dismissOverlay() {
         activityKeyCapture = null;
         HappToggleService.setCaptureListener(null);
+        WebConfigOverlay.stopIfRunning();
         restoreBackdrop();
         if (overlayHost.getVisibility() == View.VISIBLE) {
             overlayHost.removeAllViews();
@@ -982,6 +1006,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         applyFullscreen();
         updateClock();
         rebindMissingTileBitmaps();
+        backdropView.loadCustomWallpaper(prefs.getWallpaperPath());
         if (!idleClock.isShowing()) backdropView.startAnimation();
         resetIdleTimer();
         moduleRegistry.resumeAll(this);
@@ -998,6 +1023,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     protected void onStop() {
         idleHandler.removeCallbacks(enterIdleRunnable);
         backdropView.stopAnimation();
+        WebConfigOverlay.stopIfRunning();
         super.onStop();
         unregisterReceivers();
         moduleRegistry.stopAll(this);
@@ -1007,6 +1033,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     protected void onDestroy() {
         idleHandler.removeCallbacks(enterIdleRunnable);
         backdropView.stopAnimation();
+        WebConfigOverlay.stopIfRunning();
         unregisterReceivers();
         appRepo.shutdown();
         weatherService.shutdown();
@@ -1079,6 +1106,27 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             }
         }
 
+        // 2b. Numeric remote keys 1-9 -> instant launch Favorites (#1..#9), 0 -> Happ VPN toggle
+        if (overlayHost.getVisibility() != View.VISIBLE && movingPackage == null && prefs.isDigitShortcuts()) {
+            if (code == KeyEvent.KEYCODE_0) {
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    Ui.playClick(rootFrame, prefs);
+                    vpnModule.toggleNow(this, this);
+                }
+                return true;
+            }
+            if (code >= KeyEvent.KEYCODE_1 && code <= KeyEvent.KEYCODE_9) {
+                int idx = code - KeyEvent.KEYCODE_1;
+                if (idx < currentPinnedApps.size()) {
+                    if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        Ui.playClick(rootFrame, prefs);
+                        onTileClick(currentPinnedApps.get(idx), rootFrame);
+                    }
+                    return true;
+                }
+            }
+        }
+
         // 3. Optional Hold-Back (650ms) -> silent Happ VPN toggle on Home screen (works on 100% of TV remotes)
         if (code == KeyEvent.KEYCODE_BACK && prefs.isHoldBackVpn()
                 && overlayHost.getVisibility() != View.VISIBLE && movingPackage == null) {
@@ -1117,8 +1165,10 @@ public final class MainActivity extends Activity implements AppTileView.TileList
                 handleHomeBackPress();
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_SETTINGS || code == KeyEvent.KEYCODE_MENU) {
-                showOverlay(SettingsOverlay.build(this, this), getCurrentFocus());
+            if ((code == KeyEvent.KEYCODE_SETTINGS || code == KeyEvent.KEYCODE_MENU)
+                    && overlayHost.getVisibility() != View.VISIBLE) {
+                View focus = getCurrentFocus();
+                runWithPinCheck(this, focus, () -> showOverlay(SettingsOverlay.build(this, this), focus));
                 return true;
             }
         }
@@ -1147,9 +1197,11 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         } else if ("inputs".equals(mappedAction)) {
             inputsModule.openInputsOverlay(this, this, getCurrentFocus());
         } else if ("themes".equals(mappedAction)) {
-            showOverlay(ThemeOverlay.build(this, this), getCurrentFocus());
+            View focus = getCurrentFocus();
+            runWithPinCheck(this, focus, () -> showOverlay(ThemeOverlay.build(this, this), focus));
         } else if ("settings".equals(mappedAction)) {
-            showOverlay(SettingsOverlay.build(this, this), getCurrentFocus());
+            View focus = getCurrentFocus();
+            runWithPinCheck(this, focus, () -> showOverlay(SettingsOverlay.build(this, this), focus));
         } else if ("music_overlay".equals(mappedAction)) {
             musicModule.openOverlay(this, this, getCurrentFocus());
         } else if ("yandex_music".equals(mappedAction)) {
