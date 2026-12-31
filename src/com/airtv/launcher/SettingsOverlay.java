@@ -73,7 +73,7 @@ public final class SettingsOverlay {
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         View first = addValueRow(ctx, list, false,
-                I18n.t("Настройка с телефона (QR)", "Phone Wi-Fi setup (QR)"),
+                I18n.t("Телефон: APK, Музыка, обои (QR)", "Phone: APK, Music, setup (QR)"),
                 "Wi-Fi ›", () -> host.showOverlay(WebConfigOverlay.build(ctx, host), null));
 
         addSectionTitle(ctx, list, I18n.t("Экран и фон", "Display & backdrop"));
@@ -195,7 +195,7 @@ public final class SettingsOverlay {
             host.showOverlay(build(ctx, host), null);
         });
 
-        addToggleRow(ctx, list, true, I18n.t("Мини-плеер (при фоновой музыке)", "Mini-player (when audio plays)"), prefs.isShowMusic(), () -> {
+        addToggleRow(ctx, list, true, I18n.t("Музыка (Яндекс Музыка и Радио)", "Music (Yandex Music & Radio)"), prefs.isShowMusic(), () -> {
             prefs.setShowMusic(!prefs.isShowMusic());
             host.rebuildTopModules();
             host.showOverlay(build(ctx, host), null);
@@ -826,9 +826,13 @@ public final class SettingsOverlay {
                 I18n.t("Настройки AirTV", "AirTV Settings"),
                 "settings".equals(finalCur) ? "✓" : "", () -> commit.accept("settings"));
 
-        addSectionTitle(ctx, list, I18n.t("Музыка (Яндекс Музыка / любой плеер)", "Music & media controls"));
+        addSectionTitle(ctx, list, I18n.t("Музыка (Яндекс Музыка / ТВ-Радио)", "Music (Yandex Music / Radio)"));
         addValueRow(ctx, list, false,
-                I18n.t("Открыть Яндекс Музыку", "Open Yandex Music"),
+                I18n.t("Яндекс Музыка: Моя волна (1 клик)", "Yandex Music: My Wave (1-click)"),
+                "yandex_wave".equals(finalCur) ? "✓" : "", () -> commit.accept("yandex_wave"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Открыть AirTV Музыку", "Open AirTV Music Hub"),
                 "yandex_music".equals(finalCur) ? "✓" : "", () -> commit.accept("yandex_music"));
 
         addValueRow(ctx, list, true,
@@ -842,6 +846,10 @@ public final class SettingsOverlay {
         addValueRow(ctx, list, true,
                 I18n.t("Музыка: Предыдущий трек", "Music: Previous track"),
                 "media_prev".equals(finalCur) ? "✓" : "", () -> commit.accept("media_prev"));
+
+        addValueRow(ctx, list, true,
+                I18n.t("Музыка: Лайк ♥", "Music: Like ♥"),
+                "media_like".equals(finalCur) ? "✓" : "", () -> commit.accept("media_like"));
 
         addSectionTitle(ctx, list, I18n.t("Открыть приложение", "Launch app"));
         List<AppModel> apps = host.getAppRepository().getCachedApps();
@@ -866,10 +874,12 @@ public final class SettingsOverlay {
         if ("inputs".equals(action)) return I18n.t("Входы HDMI", "HDMI inputs");
         if ("themes".equals(action)) return I18n.t("Темы оформления", "Themes");
         if ("settings".equals(action)) return I18n.t("Настройки AirTV", "Settings");
-        if ("yandex_music".equals(action)) return I18n.t("Яндекс Музыка", "Yandex Music");
+        if ("yandex_wave".equals(action)) return I18n.t("Моя волна (Яндекс)", "My Wave (Yandex)");
+        if ("yandex_music".equals(action)) return I18n.t("AirTV Музыка", "AirTV Music");
         if ("media_play_pause".equals(action)) return I18n.t("Музыка: Пауза / Плей", "Play / Pause");
         if ("media_next".equals(action)) return I18n.t("Следующий трек", "Next track");
         if ("media_prev".equals(action)) return I18n.t("Предыдущий трек", "Prev track");
+        if ("media_like".equals(action)) return I18n.t("Лайк ♥", "Like ♥");
         if ("music_overlay".equals(action)) return I18n.t("Плеер", "Player");
         for (AppModel a : host.getAppRepository().getCachedApps()) {
             if (action.equals(a.packageName)) return a.label;

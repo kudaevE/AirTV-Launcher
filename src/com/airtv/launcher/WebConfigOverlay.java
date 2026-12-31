@@ -81,8 +81,8 @@ public final class WebConfigOverlay {
         desc.setLineSpacing(Ui.dpf(ctx, 3), 1f);
         desc.setTextColor(Ui.COLOR_TEXT_SECONDARY);
         desc.setText(I18n.t(
-                "Отсканируйте QR-код камерой телефона в той же Wi-Fi сети.\nМеняйте темы, загружайте свои обои, выбирайте город и переименовывайте приложения прямо со смартфона.",
-                "Scan with your phone on the same Wi-Fi network.\nSwitch themes, upload custom wallpapers, pick your city, and rename apps straight from your phone."));
+                "Отсканируйте QR-код камерой телефона в той же Wi-Fi сети.\nУстанавливайте APK-файлы по Wi-Fi, подключайте Яндекс Музыку, загружайте обои и меняйте темы со смартфона.",
+                "Scan with your phone on the same Wi-Fi network.\nSideload APK files over Wi-Fi, connect Yandex Music, upload wallpapers, and tweak themes straight from your phone."));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         dLp.topMargin = Ui.dp(ctx, 8);

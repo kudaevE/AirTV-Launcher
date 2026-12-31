@@ -176,6 +176,8 @@ do_install() {
     "$adb" -s "$target" shell settings put secure enabled_notification_listeners "$cur_mls:$mls" >/dev/null 2>&1 || true
   fi
 
+  "$adb" -s "$target" shell appops set com.airtv.launcher REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true
+
   "$adb" -s "$target" shell am start -n com.airtv.launcher/.MainActivity >/dev/null 2>&1 || true
   msg "ГОТОВО! AirTV Launcher запущен на телевизоре." "DONE! AirTV Launcher is now running on your TV."
 }
@@ -209,7 +211,7 @@ do_status() {
 }
 
 echo "=============================================="
-msg "   AirTV Launcher 4.0 — Менеджер установки" "   AirTV Launcher 4.0 — Setup Manager"
+msg "   AirTV Launcher 4.1 — Менеджер установки" "   AirTV Launcher 4.1 — Setup Manager"
 echo "=============================================="
 echo ""
 msg "  [1] Установить AirTV Launcher (с бэкапом)" "  [1] Install AirTV Launcher (with backup)"

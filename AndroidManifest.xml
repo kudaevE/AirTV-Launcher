@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.airtv.launcher"
-    android:versionCode="8"
-    android:versionName="4.0.0">
+    android:versionCode="9"
+    android:versionName="4.1.0">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <!-- Belt-and-suspenders package visibility for Android 11+ (API 30+) -->
     <queries>
@@ -114,11 +116,17 @@
             </intent-filter>
         </service>
 
-        <!-- Zero-dependency OTA APK provider (strictly scoped to cacheDir/airtv-update.apk) -->
+        <!-- Zero-dependency OTA & Wi-Fi sideload APK provider (strictly scoped to cacheDir) -->
         <provider
             android:name=".AirFileProvider"
             android:authorities="com.airtv.launcher.ota"
             android:exported="false"
             android:grantUriPermissions="true" />
+
+        <!-- Ultra-lightweight native background audio service (Yandex Music & HTTPS TV Radio) -->
+        <service
+            android:name=".AirAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

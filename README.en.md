@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v4.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.0.0" />
+    <img src="https://img.shields.io/badge/Download-v4.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.1.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-225%20KB-14161B?style=for-the-badge" alt="APK Size 225 KB" />
+  <img src="https://img.shields.io/badge/APK-249%20KB-14161B?style=for-the-badge" alt="APK Size 249 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,10 +51,10 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter on 1–1.5 GB TVs due to ad carousels and endless recommendation feeds. **AirTV** is compiled directly against the bare Android SDK (`aapt2 → javac → d8`) with zero third-party dependencies and drops to `0% CPU` the instant you start watching a movie or playing a game.
 
-| Metric | AirTV Launcher 4.0 | Stock Android TV / Google TV |
+| Metric | AirTV Launcher 4.1 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~225 KB** *(including Manrope font, ISO QR encoder & Wi-Fi server)* | 60 – 150+ MB |
-| **RAM Footprint** | **~27–46 MB PSS** *(Java Heap ~3.8 MB)* | 80 – 250+ MB |
+| **APK Size** | **~249 KB** *(Manrope font, Yandex Music, TV Radio, QR & Wi-Fi APK sideload)* | 60 – 150+ MB |
+| **RAM Footprint** | **~27–40 MB PSS** *(Java Heap ~2.8 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |
 | **Compatibility** | **Android TV / Google TV / AOSP 8.0 – 15+** *(API 26–35+)* | Locked to vendor firmware |
@@ -68,12 +68,22 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
 <table>
   <tr>
     <td align="center" width="50%">
+      <img src="docs/screenshots/home-music.png" alt="Background music mini-player on Home screen" />
+      <br><sub><b>Background Music on Home Screen (0% WebView)</b> — native Yandex Music & HTTPS TV Radio</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/music-hub.png" alt="AirTV Music Hub — Yandex Music & TV Radio" />
+      <br><sub><b>AirTV Music Hub</b> — My Wave, Likes, Playlists, Search + 8 built-in HTTPS MP3 Radio stations</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="docs/screenshots/themes-bokeh.png" alt="Live 7-Theme Gallery" />
       <br><sub><b>Live 7-Theme Gallery</b> — instant full-screen preview behind the clock with <code>◀ ▶</code></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/web-qr.png" alt="Phone Wi-Fi QR Configurator" />
-      <br><sub><b>Phone Wi-Fi Setup (QR)</b> — upload wallpapers, switch themes, search city & rename apps from your phone</sub>
+      <img src="docs/screenshots/web-qr.png" alt="Phone Wi-Fi QR Configurator & APK Sideloader" />
+      <br><sub><b>Phone Wi-Fi Hub (QR)</b> — sideload <code>.apk</code> over Wi-Fi, connect Yandex Music, upload wallpapers & themes</sub>
     </td>
   </tr>
   <tr>
@@ -117,7 +127,9 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
     <td width="50%" valign="top">
       <h3>Design, Themes & Personalization</h3>
       <ul>
-        <li><b>Phone Wi-Fi Configurator (QR)</b> — zero-dependency HTTP server with random 4-digit session token; runs <i>only</i> while the QR sheet is open (<code>0% CPU</code> and port closed on dismiss).</li>
+        <li><b>Native Yandex Music + HTTPS TV Radio (0% WebView)</b> — true background playback on Home & OLED Clock via Android <code>MediaPlayer</code>: <b>My Wave</b>, <b>Liked tracks</b>, playlists, search, <code>♥</code> likes, plus 8 verified HTTPS MP3 radio stations (+ custom URLs).</li>
+        <li><b>Phone Wi-Fi APK Sideloader (QR)</b> — stream any <code>.apk</code> up to 250 MB from your phone with a 16 KB buffer (zero OOM on 1 GB TVs) straight into Android's package installer — replaces <i>Send Files to TV</i>.</li>
+        <li><b>Phone Wi-Fi Configurator (QR)</b> — random 4-digit session token; runs <i>only</i> while the QR sheet is open (<code>0% CPU</code> and port closed on dismiss).</li>
         <li><b>Custom Wallpapers</b> — upload from your phone or drop <code>Download/airtv-wallpaper.jpg</code> with an automatic cinema readability vignette.</li>
         <li><b>5 Accent Palettes</b> — <i>Emerald</i>, <i>Champagne</i>, <i>Ice Blue</i>, <i>Warm Amber</i>, and <i>Monochrome</i>.</li>
         <li><b>3–6 Grid Columns & Pure Posters</b> — Large <code>3-column</code> mode for 32" TVs & parents, optional hidden labels, and <b>custom app renaming</b>.</li>
@@ -162,7 +174,7 @@ Open via **`⚙ Settings → Themes & atmosphere`** or by **long-pressing `OK` d
 
 ### Option 1 — From PC / Mac / Linux (Recommended)
 
-1. Download **`AirTV-Launcher-4.0.0.zip`** from [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) and extract it.
+1. Download **`AirTV-Launcher-4.1.0.zip`** from [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) and extract it.
 2. Enable Network/USB Debugging on your TV:  
    *Settings → Device Preferences → About → click Build 7 times → Developer Options → USB / Network Debugging*.
 3. Run the setup manager *(auto-downloads official Google `adb` if missing)*:

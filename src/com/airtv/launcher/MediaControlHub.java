@@ -40,17 +40,31 @@ public final class MediaControlHub {
         public final String artist;
         public final String packageName;
         public final Bitmap artwork;
+        public final boolean internal;
+        public final boolean canLike;
+        public final boolean liked;
+        public final String sourceName;
 
         public static final TrackState EMPTY = new TrackState(false, false, "", "", "", null);
 
         public TrackState(boolean active, boolean playing, String title, String artist,
                           String packageName, Bitmap artwork) {
+            this(active, playing, title, artist, packageName, artwork, false, false, false, "");
+        }
+
+        public TrackState(boolean active, boolean playing, String title, String artist,
+                          String packageName, Bitmap artwork,
+                          boolean internal, boolean canLike, boolean liked, String sourceName) {
             this.active = active;
             this.playing = playing;
             this.title = title != null ? title : "";
             this.artist = artist != null ? artist : "";
             this.packageName = packageName != null ? packageName : "";
             this.artwork = artwork;
+            this.internal = internal;
+            this.canLike = canLike;
+            this.liked = liked;
+            this.sourceName = sourceName != null ? sourceName : "";
         }
     }
 
@@ -69,6 +83,22 @@ public final class MediaControlHub {
     private MediaController activeController;
     private boolean sessionListenerRegistered;
     private TrackState currentState = TrackState.EMPTY;
+    private TrackState internalState;
+
+    public void setInternalState(TrackState state) {
+        main.post(() -> {
+            internalState = state;
+            publishState(state != null ? state : TrackState.EMPTY);
+        });
+    }
+
+    public void clearInternalState() {
+        main.post(() -> {
+            internalState = null;
+            pollActiveSessions();
+            if (activeController == null) publishState(TrackState.EMPTY);
+        });
+    }
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessionsChangedListener =
             controllers -> main.post(() -> attachBestController(controllers));
@@ -137,7 +167,8 @@ public final class MediaControlHub {
     public void trimMemory() {
         if (currentState.artwork != null) {
             currentState = new TrackState(currentState.active, currentState.playing,
-                    currentState.title, currentState.artist, currentState.packageName, null);
+                    currentState.title, currentState.artist, currentState.packageName, null,
+                    currentState.internal, currentState.canLike, currentState.liked, currentState.sourceName);
         }
     }
 
@@ -154,6 +185,10 @@ public final class MediaControlHub {
     }
 
     public void pollActiveSessions() {
+        if (internalState != null && internalState.active) {
+            publishState(internalState);
+            return;
+        }
         if (appCtx == null || sessionManager == null) return;
         if (!AirMediaListenerService.isEnabled(appCtx)) {
             publishState(TrackState.EMPTY);
@@ -170,6 +205,10 @@ public final class MediaControlHub {
     }
 
     private void attachBestController(List<MediaController> list) {
+        if (internalState != null && internalState.active) {
+            publishState(internalState);
+            return;
+        }
         MediaController best = pickBestController(list);
         if (best == null) {
             detachController();
@@ -195,8 +234,9 @@ public final class MediaControlHub {
         for (MediaController c : list) {
             if (c == null) continue;
             String pkg = c.getPackageName() != null ? c.getPackageName() : "";
-            // Ignore dummy TV tuner sessions that never carry music metadata
-            if (pkg.contains("tvcenter") || pkg.contains("livetv")) continue;
+            // Ignore our own internal MediaSession & dummy TV tuner sessions
+            if (pkg.contains("tvcenter") || pkg.contains("livetv")
+                    || (appCtx != null && appCtx.getPackageName().equals(pkg))) continue;
 
             PlaybackState ps = c.getPlaybackState();
             MediaMetadata md = c.getMetadata();
@@ -229,6 +269,10 @@ public final class MediaControlHub {
     }
 
     private void refreshFromActiveController() {
+        if (internalState != null && internalState.active) {
+            publishState(internalState);
+            return;
+        }
         MediaController ctrl = activeController;
         if (ctrl == null) {
             publishState(TrackState.EMPTY);
@@ -281,6 +325,10 @@ public final class MediaControlHub {
     }
 
     public boolean togglePlayPause(Context ctx) {
+        if (AirAudioService.isActive()) {
+            AirAudioService.togglePlayPause(ctx);
+            return true;
+        }
         MediaController ctrl = activeController;
         if (ctrl != null) {
             try {
@@ -298,6 +346,10 @@ public final class MediaControlHub {
     }
 
     public boolean skipNext(Context ctx) {
+        if (AirAudioService.isActive()) {
+            AirAudioService.skipNext(ctx);
+            return true;
+        }
         MediaController ctrl = activeController;
         if (ctrl != null) {
             try {
@@ -309,6 +361,10 @@ public final class MediaControlHub {
     }
 
     public boolean skipPrevious(Context ctx) {
+        if (AirAudioService.isActive()) {
+            AirAudioService.skipPrevious(ctx);
+            return true;
+        }
         MediaController ctrl = activeController;
         if (ctrl != null) {
             try {
@@ -317,6 +373,14 @@ public final class MediaControlHub {
             } catch (Exception ignored) {}
         }
         return dispatchMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+    }
+
+    public boolean toggleLike(Context ctx) {
+        if (AirAudioService.isActive()) {
+            AirAudioService.toggleLikeCurrent(ctx);
+            return true;
+        }
+        return false;
     }
 
     public void openActivePlayerOrYandexMusic(Context ctx) {

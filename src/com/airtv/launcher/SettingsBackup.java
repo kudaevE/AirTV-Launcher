@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 public final class SettingsBackup {
 
     private static final String BACKUP_FILENAME = "airtv-backup.json";
-    public static final String CURRENT_VERSION = "4.0.0";
+    public static final String CURRENT_VERSION = "4.1.0";
     private static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/kudaevE/AirTV-Launcher/releases/latest";
 

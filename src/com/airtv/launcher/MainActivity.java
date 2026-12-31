@@ -1204,14 +1204,22 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             runWithPinCheck(this, focus, () -> showOverlay(SettingsOverlay.build(this, this), focus));
         } else if ("music_overlay".equals(mappedAction)) {
             musicModule.openOverlay(this, this, getCurrentFocus());
+        } else if ("yandex_wave".equals(mappedAction)) {
+            if (prefs.hasYandexToken()) {
+                AirAudioService.playYandexWave(this);
+            } else {
+                musicModule.openOverlay(this, this, getCurrentFocus());
+            }
         } else if ("yandex_music".equals(mappedAction)) {
-            MediaControlHub.openYandexMusic(this);
+            musicModule.openOverlay(this, this, getCurrentFocus());
         } else if ("media_play_pause".equals(mappedAction)) {
             MediaControlHub.get().togglePlayPause(this);
         } else if ("media_next".equals(mappedAction)) {
             MediaControlHub.get().skipNext(this);
         } else if ("media_prev".equals(mappedAction)) {
             MediaControlHub.get().skipPrevious(this);
+        } else if ("media_like".equals(mappedAction)) {
+            MediaControlHub.get().toggleLike(this);
         } else {
             for (AppModel a : allApps) {
                 if (mappedAction.equals(a.packageName)) {

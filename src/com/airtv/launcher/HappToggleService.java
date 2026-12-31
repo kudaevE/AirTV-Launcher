@@ -187,10 +187,16 @@ public final class HappToggleService extends AccessibilityService {
         } else if ("home".equals(action)) {
             returnToLauncher(null);
         } else if ("inputs".equals(action) || "themes".equals(action)
-                || "settings".equals(action) || "music_overlay".equals(action)) {
+                || "settings".equals(action) || "music_overlay".equals(action)
+                || "yandex_music".equals(action)) {
             returnToLauncher(action);
-        } else if ("yandex_music".equals(action)) {
-            MediaControlHub.openYandexMusic(this);
+        } else if ("yandex_wave".equals(action)) {
+            Prefs p = new Prefs(this);
+            if (p.hasYandexToken()) {
+                AirAudioService.playYandexWave(this);
+            } else {
+                returnToLauncher("music_overlay");
+            }
         } else if ("media_play_pause".equals(action)) {
             MediaControlHub.get().togglePlayPause(this);
         } else if ("media_next".equals(action)) {
@@ -201,6 +207,8 @@ public final class HappToggleService extends AccessibilityService {
             MediaControlHub.get().skipPrevious(this);
             handler.post(() -> Toast.makeText(getApplicationContext(),
                     I18n.t("Предыдущий трек ⏮", "Previous track ⏮"), Toast.LENGTH_SHORT).show());
+        } else if ("media_like".equals(action)) {
+            MediaControlHub.get().toggleLike(this);
         } else {
             launchPackageGlobal(action);
         }

@@ -1,7 +1,10 @@
 package com.airtv.launcher;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,9 +32,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * On-demand zero-dependency local Wi-Fi HTTP configurator (0% CPU and 0 open ports when closed).
- * Starts ONLY while WebConfigOverlay is visible on the TV screen; lets users configure themes,
- * custom wallpapers, weather city, app pinning/renaming/reordering, and JSON backups from any phone!
+ * On-demand zero-dependency local Wi-Fi HTTP configurator (0% CPU & 0 open ports when closed).
+ * Supports:
+ * - Zero-OOM streaming Wi-Fi APK installer from phone (up to 250 MB using only 16 KB buffer!)
+ * - Native Yandex Music OAuth connect, My Wave / Likes / Search & playback controls + custom TV Radio
+ * - Themes, custom wallpapers, columns 3-6, accents, weather city, app rename/pin/hide, JSON backup
  */
 public final class WebConfigServer {
 
@@ -41,6 +46,7 @@ public final class WebConfigServer {
 
     private static final int DEFAULT_PORT = 8765;
     private static final int MAX_BODY_BYTES = 6 * 1024 * 1024;
+    private static final long MAX_APK_BYTES = 260L * 1024L * 1024L;
 
     private final MainActivity host;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -95,7 +101,7 @@ public final class WebConfigServer {
             if (ss == null) break;
             try {
                 Socket client = ss.accept();
-                client.setSoTimeout(10000);
+                client.setSoTimeout(30000);
                 Thread worker = new Thread(() -> handleClient(client), "airtv-web-req");
                 worker.setDaemon(true);
                 worker.start();
@@ -107,7 +113,7 @@ public final class WebConfigServer {
 
     private void handleClient(Socket sock) {
         try (Socket s = sock) {
-            InputStream in = new BufferedInputStream(s.getInputStream());
+            InputStream in = new BufferedInputStream(s.getInputStream(), 16384);
             OutputStream out = s.getOutputStream();
 
             String reqLine = readLine(in);
@@ -117,28 +123,16 @@ public final class WebConfigServer {
             String method = parts[0].toUpperCase(Locale.US);
             String fullPath = parts[1];
 
-            int contentLength = 0;
+            long contentLength = 0L;
             String line;
             while ((line = readLine(in)) != null && !line.isEmpty()) {
                 int colon = line.indexOf(':');
                 if (colon > 0) {
                     String key = line.substring(0, colon).trim().toLowerCase(Locale.US);
                     if ("content-length".equals(key)) {
-                        try { contentLength = Integer.parseInt(line.substring(colon + 1).trim()); } catch (Exception ignored) {}
+                        try { contentLength = Long.parseLong(line.substring(colon + 1).trim()); } catch (Exception ignored) {}
                     }
                 }
-            }
-
-            if (contentLength > MAX_BODY_BYTES) {
-                sendText(out, 413, "text/plain", "Payload too large");
-                return;
-            }
-            byte[] body = new byte[Math.max(0, contentLength)];
-            int off = 0;
-            while (off < body.length) {
-                int r = in.read(body, off, body.length - off);
-                if (r < 0) break;
-                off += r;
             }
 
             String query = "";
@@ -161,6 +155,26 @@ public final class WebConfigServer {
             }
 
             String sub = path.length() > prefix.length() ? path.substring(prefix.length()) : "/";
+
+            // Stream large APK uploads straight to disk (16 KB RAM buffer, never allocates byte[] in heap!)
+            if ("/api/install-apk".equals(sub) && "POST".equals(method)) {
+                handleStreamApkInstall(in, contentLength, out);
+                return;
+            }
+
+            if (contentLength > MAX_BODY_BYTES) {
+                sendText(out, 413, "text/plain; charset=utf-8", "Payload too large");
+                return;
+            }
+            int lenInt = (int) Math.max(0L, contentLength);
+            byte[] body = new byte[lenInt];
+            int off = 0;
+            while (off < lenInt) {
+                int r = in.read(body, off, lenInt - off);
+                if (r < 0) break;
+                off += r;
+            }
+
             if (sub.isEmpty() || "/".equals(sub)) {
                 sendText(out, 200, "text/html; charset=utf-8", buildMobileHtml(prefix));
             } else if ("/api/state".equals(sub) && "GET".equals(method)) {
@@ -181,6 +195,21 @@ public final class WebConfigServer {
                 sendText(out, ok ? 200 : 400, "application/json; charset=utf-8", ok ? "{\"ok\":true}" : "{\"ok\":false}");
             } else if ("/api/wallpaper".equals(sub) && "DELETE".equals(method)) {
                 handleClearWallpaper();
+                sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/yandex/auth".equals(sub) && "POST".equals(method)) {
+                sendText(out, 200, "application/json; charset=utf-8", handleYandexAuth(new String(body, StandardCharsets.UTF_8)));
+            } else if ("/api/yandex/auth".equals(sub) && "DELETE".equals(method)) {
+                AirAudioService.stopPlayback(host);
+                host.getPrefs().clearYandexAccount();
+                sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/music/cmd".equals(sub) && "POST".equals(method)) {
+                handleMusicCommand(new String(body, StandardCharsets.UTF_8));
+                sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/radio/add".equals(sub) && "POST".equals(method)) {
+                boolean ok = handleAddRadio(new String(body, StandardCharsets.UTF_8));
+                sendText(out, ok ? 200 : 400, "application/json; charset=utf-8", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+            } else if ("/api/radio/remove".equals(sub) && "POST".equals(method)) {
+                handleRemoveRadio(new String(body, StandardCharsets.UTF_8));
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
             } else if ("/api/backup".equals(sub) && "GET".equals(method)) {
                 byte[] jsonBytes = host.getPrefs().exportToJson().getBytes(StandardCharsets.UTF_8);
@@ -212,6 +241,136 @@ public final class WebConfigServer {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * Streams uploaded .apk directly from socket to cacheDir/airtv-sideload.apk using a 16 KB buffer,
+     * validates PK ZIP magic header, and triggers Android's native Package Installer via AirFileProvider.
+     */
+    private void handleStreamApkInstall(InputStream in, long contentLength, OutputStream out) throws IOException {
+        if (contentLength < 4096 || contentLength > MAX_APK_BYTES) {
+            sendText(out, 400, "application/json; charset=utf-8",
+                    "{\"ok\":false,\"error\":\"Invalid APK file size (max 250 MB)\"}");
+            return;
+        }
+        File dst = AirFileProvider.getSideloadApkFile(host);
+        File tmp = new File(host.getCacheDir(), "airtv-sideload.tmp");
+        long written = 0L;
+        boolean validZipMagic = false;
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[16384];
+            long remaining = contentLength;
+            while (remaining > 0) {
+                int toRead = (int) Math.min(buf.length, remaining);
+                int r = in.read(buf, 0, toRead);
+                if (r < 0) break;
+                if (written == 0 && r >= 2) {
+                    validZipMagic = (buf[0] == 'P' && buf[1] == 'K');
+                }
+                fos.write(buf, 0, r);
+                written += r;
+                remaining -= r;
+            }
+        } catch (Exception e) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 500, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Upload interrupted\"}");
+            return;
+        }
+
+        if (!validZipMagic || written < contentLength) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 400, "application/json; charset=utf-8",
+                    "{\"ok\":false,\"error\":\"File is not a valid Android .apk\"}");
+            return;
+        }
+        if (dst.exists()) dst.delete();
+        if (!tmp.renameTo(dst)) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 500, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Could not save APK\"}");
+            return;
+        }
+
+        final String sizeLabel = String.format(Locale.US, "%.1f", written / (1024.0 * 1024.0));
+        main.post(() -> {
+            try {
+                Uri uri = AirFileProvider.getSideloadApkUri();
+                Intent install = new Intent(Intent.ACTION_VIEW);
+                install.setDataAndType(uri, "application/vnd.android.package-archive");
+                install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                host.startActivity(install);
+                Toast.makeText(host, I18n.t("Открыт установщик APK (", "APK installer opened (") + sizeLabel + " MB)",
+                        Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(host, I18n.t("Разрешите установку APK для AirTV в настройках ТВ",
+                        "Allow unknown apps for AirTV in TV settings"), Toast.LENGTH_LONG).show();
+            }
+        });
+        sendText(out, 200, "application/json; charset=utf-8",
+                "{\"ok\":true,\"sizeMb\":\"" + sizeLabel + "\"}");
+    }
+
+    private String handleYandexAuth(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            String raw = o.optString("token", "");
+            String tok = YandexMusicApi.extractToken(raw);
+            YandexMusicApi.AccountInfo info = YandexMusicApi.validateAccount(tok);
+            if (info == null) {
+                return "{\"ok\":false,\"error\":\"Неверный токен или нет доступа к api.music.yandex.net\"}";
+            }
+            host.getPrefs().setYandexAccount(tok, info.uid, info.displayName);
+            JSONObject res = new JSONObject();
+            res.put("ok", true);
+            res.put("login", info.displayName);
+            res.put("hasPlus", info.hasPlus);
+            return res.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"Auth failed\"}";
+        }
+    }
+
+    private void handleMusicCommand(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            String cmd = o.optString("cmd", "");
+            if ("wave".equals(cmd)) {
+                AirAudioService.playYandexWave(host);
+            } else if ("likes".equals(cmd)) {
+                AirAudioService.playYandexLikes(host);
+            } else if ("radio".equals(cmd)) {
+                AirAudioService.playRadioStation(host, o.optInt("idx", 0));
+            } else if ("toggle".equals(cmd)) {
+                MediaControlHub.get().togglePlayPause(host);
+            } else if ("next".equals(cmd)) {
+                MediaControlHub.get().skipNext(host);
+            } else if ("prev".equals(cmd)) {
+                MediaControlHub.get().skipPrevious(host);
+            } else if ("like".equals(cmd)) {
+                MediaControlHub.get().toggleLike(host);
+            } else if ("stop".equals(cmd)) {
+                AirAudioService.stopPlayback(host);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private boolean handleAddRadio(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            String name = o.optString("name", "").trim();
+            String url = o.optString("url", "").trim();
+            if (!url.startsWith("https://")) return false;
+            host.getPrefs().addCustomRadioStation(name, url);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void handleRemoveRadio(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            host.getPrefs().removeCustomRadioStation(o.optInt("index", -1));
+        } catch (Exception ignored) {}
+    }
+
     private String buildStateJson() {
         try {
             Prefs p = host.getPrefs();
@@ -228,6 +387,32 @@ public final class WebConfigServer {
             root.put("lang", p.getLangMode());
             root.put("city", p.getWeatherCity());
             root.put("hasWallpaper", !p.getWallpaperPath().isEmpty());
+            root.put("ymConnected", p.hasYandexToken());
+            root.put("ymLogin", p.getYandexLogin());
+
+            MediaControlHub.TrackState ts = MediaControlHub.get().getState();
+            JSONObject np = new JSONObject();
+            np.put("active", ts.active);
+            np.put("playing", ts.playing);
+            np.put("title", ts.title);
+            np.put("artist", ts.artist);
+            np.put("canLike", ts.canLike);
+            np.put("liked", ts.liked);
+            root.put("nowPlaying", np);
+
+            JSONArray radioArr = new JSONArray();
+            List<YandexMusicApi.RadioStation> stations = YandexMusicApi.getAllRadioStations(p);
+            for (int i = 0; i < stations.size(); i++) {
+                YandexMusicApi.RadioStation rs = stations.get(i);
+                JSONObject ro = new JSONObject();
+                ro.put("idx", i);
+                ro.put("name", rs.name);
+                ro.put("genre", rs.genre);
+                ro.put("custom", rs.custom);
+                ro.put("customIndex", rs.customIndex);
+                radioArr.put(ro);
+            }
+            root.put("radio", radioArr);
 
             JSONArray themes = new JSONArray();
             for (int i = 0; i < Prefs.THEME_COUNT; i++) themes.put(Prefs.themeName(i));
@@ -425,24 +610,56 @@ public final class WebConfigServer {
                 + "body{margin:0;background:#07080b;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:18px;max-width:560px;margin:0 auto}"
                 + "h1{font-size:22px;font-weight:500;margin:4px 0 4px}p.sub{color:#8c909b;font-size:13px;margin:0 0 18px}"
                 + ".card{background:#111319;border:1px solid #222530;border-radius:16px;padding:16px;margin-bottom:14px}"
-                + ".card h2{font-size:14px;color:#8c909b;font-weight:500;margin:0 0 12px;text-transform:uppercase;letter-spacing:.06em}"
+                + ".card h2{font-size:13px;color:#8c909b;font-weight:600;margin:0 0 12px;text-transform:uppercase;letter-spacing:.06em}"
                 + ".chips{display:flex;flex-wrap:wrap;gap:8px}"
                 + ".chip{background:#1a1d26;color:#d4d7df;border:1px solid #2a2e3b;border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer}"
                 + ".chip.on{background:#f2f3f5;color:#090a0d;border-color:#f2f3f5;font-weight:600}"
-                + ".row{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid #1b1e28}"
+                + ".row{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid #1b1e28;gap:8px}"
                 + ".row:first-of-type{border-top:0}"
-                + "input[type=text]{flex:1;background:#181b24;border:1px solid #2c3040;color:#fff;border-radius:10px;padding:9px 12px;font-size:14px}"
-                + "button.btn{background:#f2f3f5;color:#090a0d;border:0;border-radius:10px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer}"
+                + "input[type=text]{flex:1;background:#181b24;border:1px solid #2c3040;color:#fff;border-radius:10px;padding:9px 12px;font-size:14px;min-width:0}"
+                + "button.btn,a.btn{background:#f2f3f5;color:#090a0d;border:0;border-radius:10px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;display:inline-block}"
                 + "button.ghost{background:#1b1e28;color:#e5e7eb;border:1px solid #2c3040;border-radius:10px;padding:7px 11px;font-size:12px;cursor:pointer}"
-                + ".flex{display:flex;gap:8px;align-items:center}.msg{color:#34d399;font-size:12px;margin-top:8px;min-height:16px}"
+                + ".flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.msg{color:#34d399;font-size:12px;margin-top:8px;min-height:16px}"
+                + ".err{color:#f87171}.bar{height:6px;background:#1d202b;border-radius:4px;overflow:hidden;margin-top:10px;display:none}"
+                + ".bar>div{height:100%;background:#34d399;width:0;transition:width .15s}"
+                + ".hint{font-size:12px;color:#8c909b;line-height:1.45;margin:0 0 10px}"
                 + "</style></head><body>"
-                + "<h1>AirTV Launcher</h1><p class='sub'>Настройка телевизора в реальном времени по Wi-Fi</p>"
+                + "<h1>AirTV Launcher</h1><p class='sub'>Установка APK, Яндекс Музыка и настройка ТВ по Wi-Fi</p>"
+
+                // 1. Wi-Fi APK Installer card
+                + "<div class='card'><h2>Установка APK на телевизор (Wi-Fi)</h2>"
+                + "<p class='hint'>Заменяет Send Files to TV: выберите любой <code>.apk</code> на телефоне (до 250 МБ) — он передастся напрямую в кэш ТВ и откроется установщик.</p>"
+                + "<div class='flex'><input type='file' id='apkFile' accept='.apk,application/vnd.android.package-archive' style='flex:1;font-size:12px'>"
+                + "<button class='btn' onclick='uploadApk()'>Установить на ТВ</button></div>"
+                + "<div id='apkBar' class='bar'><div id='apkBarFill'></div></div>"
+                + "<div id='apkMsg' class='msg'></div></div>"
+
+                // 2. Native Yandex Music + TV Radio card
+                + "<div class='card'><h2>Яндекс Музыка и ТВ-Радио</h2>"
+                + "<div id='ymStatus' class='hint'></div>"
+                + "<div id='ymControls' class='flex' style='margin-bottom:10px'></div>"
+                + "<div id='ymAuthBox'>"
+                + "<p class='hint'>1) Нажмите кнопку ниже, войдите в Яндекс и нажмите «Разрешить».<br>"
+                + "2) Скопируйте <b>всю ссылку из адресной строки</b> (<code>music.yandex.ru/#access_token=...</code>) или сам токен и вставьте сюда:</p>"
+                + "<div class='flex' style='margin-bottom:8px'><a class='btn' target='_blank' rel='noopener' href='" + YandexMusicApi.OAUTH_URL + "'>1. Получить токен Яндекса ↗</a></div>"
+                + "<div class='flex'><input type='text' id='ymTok' placeholder='Вставьте ссылку или токен y0_...'>"
+                + "<button class='btn' onclick='connectYandex()'>2. Подключить</button></div></div>"
+                + "<div id='ymMsg' class='msg'></div>"
+                + "<div style='margin-top:12px;border-top:1px solid #1b1e28;padding-top:10px'>"
+                + "<div class='hint' style='margin-bottom:6px'>Добавить свою HTTPS радиостанцию:</div>"
+                + "<div class='flex'><input type='text' id='radName' placeholder='Название'><input type='text' id='radUrl' placeholder='https://...'>"
+                + "<button class='ghost' onclick='addRadio()'>+ Добавить</button></div>"
+                + "<div id='radioList' style='margin-top:8px'></div></div></div>"
+
+                // 3. Themes & Wallpapers
                 + "<div class='card'><h2>Темы оформления</h2><div id='themes' class='chips'></div></div>"
                 + "<div class='card'><h2>Свои обои</h2>"
                 + "<div class='flex'><input type='file' id='wallFile' accept='image/*' style='flex:1;font-size:12px'>"
                 + "<button class='btn' onclick='uploadWall()'>Загрузить</button>"
                 + "<button class='ghost' onclick='clearWall()'>Сброс</button></div>"
                 + "<div id='wallMsg' class='msg'></div></div>"
+
+                // 4. Display & Accents
                 + "<div class='card'><h2>Экран и акцент</h2>"
                 + "<div class='row'><span>Колонок в сетке</span><div id='cols' class='chips'></div></div>"
                 + "<div class='row'><span>Акцентный цвет</span><div id='accents' class='chips'></div></div>"
@@ -450,19 +667,30 @@ public final class WebConfigServer {
                 + "<div class='row'><span>Отступы Overscan</span><button id='btnOverscan' class='ghost' onclick='toggle(\"overscan\")'></button></div>"
                 + "<div class='row'><span>Запуск цифрами 1–9</span><button id='btnDigits' class='ghost' onclick='toggle(\"digitShortcuts\")'></button></div>"
                 + "</div>"
+
+                // 5. Weather city
                 + "<div class='card'><h2>Погода — город (<span id='curCity'>—</span>)</h2>"
                 + "<div class='flex'><input type='text' id='cityQ' placeholder='Например: Уфа или Москва'>"
                 + "<button class='btn' onclick='searchCity()'>Найти</button></div>"
                 + "<div id='cityRes' style='margin-top:8px'></div></div>"
+
+                // 6. Apps & Backup
                 + "<div class='card'><h2>Приложения (переименование и избранное)</h2><div id='apps'></div></div>"
                 + "<div class='card'><h2>Резервная копия JSON</h2><div class='flex'>"
-                + "<a class='btn' style='text-decoration:none' href='" + base + "/api/backup'>Скачать JSON</a>"
+                + "<a class='btn' href='" + base + "/api/backup'>Скачать JSON</a>"
                 + "<input type='file' id='bakFile' accept='.json' style='flex:1;font-size:12px'>"
                 + "<button class='ghost' onclick='uploadBackup()'>Восстановить</button></div><div id='bakMsg' class='msg'></div></div>"
+
                 + "<script>"
                 + "const B='" + base + "';let S={};"
                 + "async function load(){S=await(await fetch(B+'/api/state')).json();render();}"
                 + "function render(){"
+                + "document.getElementById('ymStatus').innerHTML=S.ymConnected?`Подключён аккаунт: <b style='color:#34d399'>${S.ymLogin||'Yandex'}</b>`:'Яндекс Музыка пока не подключена (ТВ-Радио работает без входа).';"
+                + "document.getElementById('ymAuthBox').style.display=S.ymConnected?'none':'block';"
+                + "let ctl='';if(S.ymConnected){ctl+=`<button class='btn' onclick='mcmd(\"wave\")'>▶ Моя волна</button><button class='ghost' onclick='mcmd(\"likes\")'>♥ Мне нравится</button><button class='ghost' onclick='disconnectYandex()'>Выйти</button>`;}"
+                + "if(S.nowPlaying&&S.nowPlaying.active){ctl+=`<button class='ghost' onclick='mcmd(\"prev\")'>⏮</button><button class='ghost' onclick='mcmd(\"toggle\")'>${S.nowPlaying.playing?'⏸':'▶'}</button><button class='ghost' onclick='mcmd(\"next\")'>⏭</button><button class='ghost' onclick='mcmd(\"stop\")'>■</button>`;}"
+                + "document.getElementById('ymControls').innerHTML=ctl;"
+                + "document.getElementById('radioList').innerHTML=(S.radio||[]).map(r=>`<div class='row'><span><b>${r.name}</b> <small style='color:#8c909b'>${r.genre}</small></span><div class='flex'><button class='ghost' onclick='mcmd(\"radio\",${r.idx})'>▶</button>${r.custom?`<button class='ghost' onclick='delRadio(${r.customIndex})'>✕</button>`:''}</div></div>`).join('');"
                 + "document.getElementById('themes').innerHTML=S.themes.map((t,i)=>`<button class='chip ${S.theme===i?'on':''}' onclick='set({theme:${i}})'>${t}</button>`).join('');"
                 + "document.getElementById('cols').innerHTML=[3,4,5,6].map(c=>`<button class='chip ${S.columns===c?'on':''}' onclick='set({columns:${c}})'>${c}</button>`).join('');"
                 + "document.getElementById('accents').innerHTML=S.accents.map((a,i)=>`<button class='chip ${S.accent===i?'on':''}' onclick='set({accent:${i}})'><span style='display:inline-block;width:8px;height:8px;border-radius:50%;background:${a.hex};margin-right:6px'></span>${a.name}</button>`).join('');"
@@ -476,6 +704,12 @@ public final class WebConfigServer {
                 + "<button class='ghost' onclick='renameApp(\"${a.pkg}\",\"${a.label.replace(/\"/g,'')}\")'>✎</button>"
                 + "<button class='ghost' onclick='appOp(\"${a.pkg}\",\"hide\",${!a.hidden})'>${a.hidden?'Показать':'Скрыть'}</button></div></div>`).join('');"
                 + "}"
+                + "function uploadApk(){const f=document.getElementById('apkFile').files[0];if(!f)return;const msg=document.getElementById('apkMsg');const bar=document.getElementById('apkBar');const fill=document.getElementById('apkBarFill');bar.style.display='block';fill.style.width='0%';msg.className='msg';msg.textContent='Отправляем '+f.name+'...';const x=new XMLHttpRequest();x.open('POST',B+'/api/install-apk');x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);fill.style.width=p+'%';msg.textContent=`Передача: ${p}% (${(e.loaded/1048576).toFixed(1)} / ${(e.total/1048576).toFixed(1)} МБ)`;}};x.onload=()=>{try{const r=JSON.parse(x.responseText);if(r.ok){fill.style.width='100%';msg.textContent='Готово ('+r.sizeMb+' МБ) — подтвердите установку на экране ТВ!';}else{msg.className='msg err';msg.textContent=r.error||'Ошибка APK';}}catch(e){msg.className='msg err';msg.textContent='Ошибка ответа ТВ';}};x.onerror=()=>{msg.className='msg err';msg.textContent='Ошибка сети — проверьте Wi-Fi/VPN на ТВ';};x.send(f);}"
+                + "async function connectYandex(){const tok=document.getElementById('ymTok').value.trim();if(!tok)return;const m=document.getElementById('ymMsg');m.className='msg';m.textContent='Проверяем токен...';const r=await(await fetch(B+'/api/yandex/auth',{method:'POST',body:JSON.stringify({token:tok})})).json();if(r.ok){m.textContent='Подключено: '+r.login+(r.hasPlus?' (Плюс активен)':' (без Плюса возможны ограничения)');document.getElementById('ymTok').value='';await load();}else{m.className='msg err';m.textContent=r.error||'Неверный токен';}}"
+                + "async function disconnectYandex(){await fetch(B+'/api/yandex/auth',{method:'DELETE'});await load();}"
+                + "async function mcmd(cmd,idx){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd,idx:idx||0})});setTimeout(load,700);}"
+                + "async function addRadio(){const name=document.getElementById('radName').value.trim();const url=document.getElementById('radUrl').value.trim();const r=await fetch(B+'/api/radio/add',{method:'POST',body:JSON.stringify({name,url})});document.getElementById('ymMsg').textContent=r.ok?'Станция добавлена':'Нужна прямая https:// ссылка на поток';if(r.ok){document.getElementById('radName').value='';document.getElementById('radUrl').value='';await load();}}"
+                + "async function delRadio(index){await fetch(B+'/api/radio/remove',{method:'POST',body:JSON.stringify({index})});await load();}"
                 + "async function set(obj){await fetch(B+'/api/settings',{method:'POST',body:JSON.stringify(obj)});await load();}"
                 + "function toggle(k){set({[k]:!S[k]});}"
                 + "async function appOp(pkg,op,hidden){await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg,op,hidden})});await load();}"

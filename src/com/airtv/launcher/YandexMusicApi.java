@@ -1,0 +1,594 @@
+package com.airtv.launcher;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Zero-dependency pure-Java Yandex Music REST API client + curated live-verified HTTPS TV Radio catalog.
+ * Talks directly to https://api.music.yandex.net (no WebView, ~0 MB idle RAM).
+ */
+public final class YandexMusicApi {
+
+    public static final String OAUTH_URL =
+            "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d";
+
+    private static final String API_BASE = "https://api.music.yandex.net";
+    private static final String SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA";
+    private static final String CLIENT_HEADER = "YandexMusicAndroid/24023231";
+    private static final String USER_AGENT = "Yandex-Music-API";
+
+    public static final class AccountInfo {
+        public final String uid;
+        public final String login;
+        public final String displayName;
+        public final boolean hasPlus;
+
+        public AccountInfo(String uid, String login, String displayName, boolean hasPlus) {
+            this.uid = uid;
+            this.login = login;
+            this.displayName = displayName;
+            this.hasPlus = hasPlus;
+        }
+    }
+
+    public static final class TrackItem {
+        public final String id;
+        public final String albumId;
+        public final String title;
+        public final String artist;
+        public final String coverUri;
+        public final long durationMs;
+
+        public TrackItem(String id, String albumId, String title, String artist, String coverUri, long durationMs) {
+            this.id = id != null ? id : "";
+            this.albumId = albumId != null ? albumId : "";
+            this.title = title != null ? title : "";
+            this.artist = artist != null ? artist : "";
+            this.coverUri = coverUri != null ? coverUri : "";
+            this.durationMs = durationMs;
+        }
+
+        public String fullId() {
+            return albumId.isEmpty() ? id : (id + ":" + albumId);
+        }
+    }
+
+    public static final class WaveBatch {
+        public final String batchId;
+        public final List<TrackItem> tracks;
+
+        public WaveBatch(String batchId, List<TrackItem> tracks) {
+            this.batchId = batchId != null ? batchId : "";
+            this.tracks = tracks;
+        }
+    }
+
+    public static final class LikedResult {
+        public final List<TrackItem> tracks;
+        public final Set<String> likedIds;
+
+        public LikedResult(List<TrackItem> tracks, Set<String> likedIds) {
+            this.tracks = tracks;
+            this.likedIds = likedIds;
+        }
+    }
+
+    public static final class PlaylistInfo {
+        public final String ownerUid;
+        public final String kind;
+        public final String title;
+        public final int trackCount;
+
+        public PlaylistInfo(String ownerUid, String kind, String title, int trackCount) {
+            this.ownerUid = ownerUid;
+            this.kind = kind;
+            this.title = title;
+            this.trackCount = trackCount;
+        }
+    }
+
+    public static final class RadioStation {
+        public final String name;
+        public final String genre;
+        public final String url;
+        public final boolean custom;
+        public final int customIndex;
+
+        public RadioStation(String name, String genre, String url, boolean custom, int customIndex) {
+            this.name = name;
+            this.genre = genre;
+            this.url = url;
+            this.custom = custom;
+            this.customIndex = customIndex;
+        }
+    }
+
+    private static final RadioStation[] BUILTIN_RADIO = {
+            new RadioStation("Monte Carlo", "Relax · Lounge",
+                    "https://montecarlo.hostingradio.ru/montecarlo128.mp3", false, -1),
+            new RadioStation("Русское Радио", "Русские хиты",
+                    "https://rusradio.hostingradio.ru/rusradio128.mp3", false, -1),
+            new RadioStation("DFM", "Dance · Club",
+                    "https://dfm.hostingradio.ru/dfm128.mp3", false, -1),
+            new RadioStation("Радио MAXIMUM", "Rock · Alternative",
+                    "https://maximum.hostingradio.ru/maximum128.mp3", false, -1),
+            new RadioStation("SomaFM Groove Salad", "Ambient · Chill",
+                    "https://ice2.somafm.com/groovesalad-128-mp3", false, -1),
+            new RadioStation("SomaFM Fluid", "Lo-Fi · Chill Beats",
+                    "https://ice2.somafm.com/fluid-128-mp3", false, -1),
+            new RadioStation("SomaFM Secret Agent", "Lounge · Jazz Noir",
+                    "https://ice2.somafm.com/secretagent-128-mp3", false, -1),
+            new RadioStation("SomaFM Christmas Lounge", "Новогодний · Holiday",
+                    "https://ice2.somafm.com/christmas-128-mp3", false, -1)
+    };
+
+    private YandexMusicApi() {}
+
+    public static List<RadioStation> getAllRadioStations(Prefs prefs) {
+        List<RadioStation> out = new ArrayList<>();
+        if (prefs != null) {
+            JSONArray custom = prefs.getCustomRadioStations();
+            for (int i = 0; i < custom.length(); i++) {
+                JSONObject o = custom.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "").trim();
+                String url = o.optString("url", "").trim();
+                if (!url.isEmpty()) {
+                    out.add(new RadioStation(
+                            name.isEmpty() ? "Radio" : name,
+                            I18n.t("Своя станция", "Custom stream"),
+                            url, true, i));
+                }
+            }
+        }
+        for (RadioStation s : BUILTIN_RADIO) out.add(s);
+        return out;
+    }
+
+    /**
+     * Accepts either a raw Yandex OAuth token ("y0_...") OR a full pasted redirect URL
+     * ("https://music.yandex.ru/#access_token=...&token_type=bearer...").
+     */
+    public static String extractToken(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        Matcher m = Pattern.compile("access_token=([^&#\\s]+)").matcher(s);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        if (s.startsWith("OAuth ")) s = s.substring(6).trim();
+        if (s.startsWith("Bearer ")) s = s.substring(7).trim();
+        return s.replaceAll("\\s+", "");
+    }
+
+    public static AccountInfo validateAccount(String rawToken) {
+        String token = extractToken(rawToken);
+        if (token.length() < 10) return null;
+        try {
+            JSONObject root = apiGet(token, "/account/status");
+            if (root == null) return null;
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return null;
+            JSONObject acc = res.optJSONObject("account");
+            if (acc == null) return null;
+            String uid = acc.optString("uid", "");
+            if (uid.isEmpty()) return null;
+            String login = acc.optString("login", uid);
+            String display = acc.optString("displayName", "");
+            if (display.isEmpty()) display = acc.optString("fullName", login);
+            JSONObject plus = res.optJSONObject("plus");
+            boolean hasPlus = plus != null && plus.optBoolean("hasPlus", false);
+            return new AccountInfo(uid, login, display.isEmpty() ? login : display, hasPlus);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static WaveBatch fetchWaveTracks(String token, String lastTrackFullId) {
+        List<TrackItem> out = new ArrayList<>();
+        String batchId = "";
+        try {
+            String path = "/rotor/station/user:onyourwave/tracks?settings2=true";
+            if (lastTrackFullId != null && !lastTrackFullId.isEmpty()) {
+                path += "&queue=" + URLEncoder.encode(lastTrackFullId, "UTF-8");
+            }
+            JSONObject root = apiGet(token, path);
+            if (root == null) return new WaveBatch("", out);
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return new WaveBatch("", out);
+            batchId = res.optString("batchId", "");
+            JSONArray seq = res.optJSONArray("sequence");
+            if (seq != null) {
+                for (int i = 0; i < seq.length(); i++) {
+                    JSONObject entry = seq.optJSONObject(i);
+                    if (entry == null) continue;
+                    TrackItem t = parseTrack(entry.optJSONObject("track"));
+                    if (t != null) out.add(t);
+                }
+            }
+        } catch (Exception ignored) {}
+        return new WaveBatch(batchId, out);
+    }
+
+    public static void sendWaveFeedback(String token, String batchId, String type, String trackFullId) {
+        if (token == null || token.isEmpty() || type == null) return;
+        try {
+            String path = "/rotor/station/user:onyourwave/feedback";
+            if (batchId != null && !batchId.isEmpty()) {
+                path += "?batch-id=" + URLEncoder.encode(batchId, "UTF-8");
+            }
+            JSONObject body = new JSONObject();
+            body.put("type", type);
+            body.put("timestamp", String.valueOf(System.currentTimeMillis() / 1000L));
+            if (trackFullId != null && !trackFullId.isEmpty()) {
+                body.put("trackId", trackFullId);
+            }
+            apiPostJson(token, path, body.toString());
+        } catch (Exception ignored) {}
+    }
+
+    public static LikedResult fetchLikedTracks(String token, String uid, int maxTracks) {
+        List<TrackItem> out = new ArrayList<>();
+        Set<String> likedIds = new HashSet<>();
+        if (token == null || token.isEmpty() || uid == null || uid.isEmpty()) {
+            return new LikedResult(out, likedIds);
+        }
+        try {
+            JSONObject root = apiGet(token, "/users/" + uid + "/likes/tracks");
+            if (root == null) return new LikedResult(out, likedIds);
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return new LikedResult(out, likedIds);
+            JSONObject lib = res.optJSONObject("library");
+            if (lib == null) return new LikedResult(out, likedIds);
+            JSONArray tracks = lib.optJSONArray("tracks");
+            if (tracks == null || tracks.length() == 0) return new LikedResult(out, likedIds);
+
+            StringBuilder idsCsv = new StringBuilder();
+            int count = 0;
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject item = tracks.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "");
+                String alb = item.optString("albumId", "");
+                if (id.isEmpty()) continue;
+                likedIds.add(id);
+                if (count < maxTracks) {
+                    if (idsCsv.length() > 0) idsCsv.append(',');
+                    idsCsv.append(alb.isEmpty() ? id : (id + ":" + alb));
+                    count++;
+                }
+            }
+            if (idsCsv.length() > 0) {
+                String form = "track-ids=" + URLEncoder.encode(idsCsv.toString(), "UTF-8");
+                JSONObject meta = apiPostForm(token, "/tracks", form);
+                if (meta != null) {
+                    JSONArray arr = meta.optJSONArray("result");
+                    if (arr != null) {
+                        for (int i = 0; i < arr.length(); i++) {
+                            TrackItem t = parseTrack(arr.optJSONObject(i));
+                            if (t != null) out.add(t);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return new LikedResult(out, likedIds);
+    }
+
+    public static boolean setTrackLiked(String token, String uid, String trackId, boolean like) {
+        if (token == null || token.isEmpty() || uid == null || uid.isEmpty() || trackId == null || trackId.isEmpty()) {
+            return false;
+        }
+        try {
+            String path = "/users/" + uid + "/likes/tracks/" + (like ? "add-multiple" : "remove");
+            String form = "track-ids=" + URLEncoder.encode(trackId, "UTF-8");
+            return apiPostForm(token, path, form) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static List<PlaylistInfo> fetchPlaylists(String token, String uid) {
+        List<PlaylistInfo> out = new ArrayList<>();
+        if (token == null || token.isEmpty() || uid == null || uid.isEmpty()) return out;
+        try {
+            JSONObject root = apiGet(token, "/users/" + uid + "/playlists/list");
+            if (root == null) return out;
+            JSONArray arr = root.optJSONArray("result");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String kind = o.optString("kind", "");
+                    String title = o.optString("title", "");
+                    int count = o.optInt("trackCount", 0);
+                    String ownerUid = uid;
+                    JSONObject owner = o.optJSONObject("owner");
+                    if (owner != null && !owner.optString("uid", "").isEmpty()) {
+                        ownerUid = owner.optString("uid", uid);
+                    }
+                    if (!kind.isEmpty() && !title.isEmpty() && count > 0) {
+                        out.add(new PlaylistInfo(ownerUid, kind, title, count));
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static List<TrackItem> fetchPlaylistTracks(String token, String ownerUid, String kind) {
+        List<TrackItem> out = new ArrayList<>();
+        try {
+            JSONObject root = apiGet(token, "/users/" + ownerUid + "/playlists/" + kind);
+            if (root == null) return out;
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return out;
+            JSONArray tracks = res.optJSONArray("tracks");
+            if (tracks != null) {
+                for (int i = 0; i < tracks.length(); i++) {
+                    JSONObject entry = tracks.optJSONObject(i);
+                    if (entry == null) continue;
+                    TrackItem t = parseTrack(entry.optJSONObject("track"));
+                    if (t != null) out.add(t);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static List<TrackItem> searchTracks(String token, String query) {
+        List<TrackItem> out = new ArrayList<>();
+        if (token == null || token.isEmpty() || query == null || query.trim().length() < 2) return out;
+        try {
+            String path = "/search?type=track&page=0&text=" + URLEncoder.encode(query.trim(), "UTF-8");
+            JSONObject root = apiGet(token, path);
+            if (root == null) return out;
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return out;
+            JSONObject tracksObj = res.optJSONObject("tracks");
+            if (tracksObj == null) return out;
+            JSONArray arr = tracksObj.optJSONArray("results");
+            if (arr != null) {
+                for (int i = 0; i < arr.length() && i < 20; i++) {
+                    TrackItem t = parseTrack(arr.optJSONObject(i));
+                    if (t != null) out.add(t);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /**
+     * Resolves a trackId into a direct signed HTTPS MP3/AAC streaming URL playable by native MediaPlayer.
+     */
+    public static String resolveStreamUrl(String token, String trackId) {
+        if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return null;
+        try {
+            JSONObject info = apiGet(token, "/tracks/" + trackId + "/download-info");
+            if (info == null) return null;
+            JSONArray arr = info.optJSONArray("result");
+            if (arr == null || arr.length() == 0) return null;
+
+            String bestUrl = null;
+            int bestScore = -1;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String codec = o.optString("codec", "").toLowerCase(Locale.US);
+                int bitrate = o.optInt("bitrateInKbps", 0);
+                String dlUrl = o.optString("downloadInfoUrl", "");
+                if (dlUrl.isEmpty()) continue;
+                int score = bitrate;
+                if ("mp3".equals(codec)) score += 1000;
+                else if ("aac".equals(codec)) score += 600;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestUrl = dlUrl;
+                }
+            }
+            if (bestUrl == null) return null;
+
+            String metaUrl = bestUrl + (bestUrl.contains("?") ? "&format=json" : "?format=json");
+            String raw = httpRawGet(metaUrl, token);
+            if (raw == null || raw.isEmpty()) return null;
+
+            String host, path, ts, s;
+            if (raw.trim().startsWith("{")) {
+                JSONObject d = new JSONObject(raw);
+                host = d.optString("host", "");
+                path = d.optString("path", "");
+                ts = d.optString("ts", "");
+                s = d.optString("s", "");
+            } else {
+                host = extractXmlTag(raw, "host");
+                path = extractXmlTag(raw, "path");
+                ts = extractXmlTag(raw, "ts");
+                s = extractXmlTag(raw, "s");
+            }
+            if (host.isEmpty() || path.isEmpty() || ts.isEmpty() || s.isEmpty()) return null;
+
+            String trimmedPath = path.startsWith("/") ? path.substring(1) : path;
+            String sign = md5Hex(SIGN_SALT + trimmedPath + s);
+            String fullPath = path.startsWith("/") ? path : ("/" + path);
+            return "https://" + host + "/get-mp3/" + sign + "/" + ts + fullPath;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static Bitmap downloadCoverBitmap(String coverUri, int sizePx) {
+        if (coverUri == null || coverUri.isEmpty()) return null;
+        HttpURLConnection conn = null;
+        try {
+            String url = coverUri.startsWith("http") ? coverUri : ("https://" + coverUri);
+            url = url.replace("%%", "200x200");
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(6000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (conn.getResponseCode() != 200) return null;
+            try (InputStream is = conn.getInputStream()) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
+                if (bmp == null) return null;
+                if (bmp.getWidth() > sizePx || bmp.getHeight() > sizePx) {
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, sizePx, sizePx, true);
+                    if (scaled != bmp) bmp.recycle();
+                    return scaled;
+                }
+                return bmp;
+            }
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static TrackItem parseTrack(JSONObject o) {
+        if (o == null) return null;
+        String id = o.optString("id", "");
+        String title = o.optString("title", "").trim();
+        if (id.isEmpty() || title.isEmpty()) return null;
+        if (!o.optBoolean("available", true)) return null;
+
+        String version = o.optString("version", "").trim();
+        if (!version.isEmpty()) title = title + " (" + version + ")";
+
+        StringBuilder artists = new StringBuilder();
+        JSONArray aArr = o.optJSONArray("artists");
+        if (aArr != null) {
+            for (int i = 0; i < aArr.length(); i++) {
+                JSONObject ao = aArr.optJSONObject(i);
+                if (ao == null) continue;
+                String n = ao.optString("name", "").trim();
+                if (!n.isEmpty()) {
+                    if (artists.length() > 0) artists.append(", ");
+                    artists.append(n);
+                }
+            }
+        }
+
+        String albumId = "";
+        JSONArray albums = o.optJSONArray("albums");
+        if (albums != null && albums.length() > 0) {
+            JSONObject alb = albums.optJSONObject(0);
+            if (alb != null) albumId = alb.optString("id", "");
+        }
+
+        String cover = o.optString("coverUri", "");
+        if (cover.isEmpty()) cover = o.optString("ogImage", "");
+        long dur = o.optLong("durationMs", 0L);
+        return new TrackItem(id, albumId, title, artists.toString(), cover, dur);
+    }
+
+    private static JSONObject apiGet(String token, String path) {
+        String raw = httpRawGet(API_BASE + path, token);
+        if (raw == null || raw.isEmpty()) return null;
+        try { return new JSONObject(raw); } catch (Exception e) { return null; }
+    }
+
+    private static String httpRawGet(String urlStr, String token) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Authorization", "OAuth " + token);
+            conn.setRequestProperty("X-Yandex-Music-Client", CLIENT_HEADER);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Accept", "application/json");
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                return readAll(conn.getInputStream());
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    private static JSONObject apiPostForm(String token, String path, String formBody) {
+        return apiPost(token, path, "application/x-www-form-urlencoded; charset=utf-8", formBody);
+    }
+
+    private static JSONObject apiPostJson(String token, String path, String jsonBody) {
+        return apiPost(token, path, "application/json; charset=utf-8", jsonBody);
+    }
+
+    private static JSONObject apiPost(String token, String path, String contentType, String body) {
+        HttpURLConnection conn = null;
+        try {
+            byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+            conn = (HttpURLConnection) new URL(API_BASE + path).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "OAuth " + token);
+            conn.setRequestProperty("X-Yandex-Music-Client", CLIENT_HEADER);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Content-Type", contentType);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                String raw = readAll(conn.getInputStream());
+                return raw != null && !raw.isEmpty() ? new JSONObject(raw) : new JSONObject();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        }
+    }
+
+    private static String extractXmlTag(String xml, String tag) {
+        Matcher m = Pattern.compile("<" + tag + ">([^<]+)</" + tag + ">").matcher(xml);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private static String md5Hex(String s) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("MD5");
+        byte[] digest = md.digest(s.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : digest) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+}

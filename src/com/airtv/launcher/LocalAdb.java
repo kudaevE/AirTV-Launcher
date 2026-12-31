@@ -154,7 +154,9 @@ public final class LocalAdb {
             List<String> stock = findStockLaunchers(appCtx);
             StringBuilder script = new StringBuilder();
             script.append("cmd package set-home-activity ")
-                    .append(appCtx.getPackageName()).append("/.MainActivity; ");
+                    .append(appCtx.getPackageName()).append("/.MainActivity; ")
+                    .append("appops set ").append(appCtx.getPackageName())
+                    .append(" REQUEST_INSTALL_PACKAGES allow; ");
 
             List<String> toDisable = new ArrayList<>();
             for (String pkg : stock) {

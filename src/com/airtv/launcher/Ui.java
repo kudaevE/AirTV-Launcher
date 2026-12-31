@@ -323,6 +323,9 @@ public final class Ui {
         public static final int ICON_USB = 20;
         public static final int ICON_LOCK = 21;
         public static final int ICON_PHONE = 22;
+        public static final int ICON_HEART = 23;
+        public static final int ICON_HEART_FILLED = 24;
+        public static final int ICON_STOP = 25;
 
         private int icon;
         private int tint;
@@ -585,6 +588,23 @@ public final class Ui {
                     rect.set(cx - s * 0.22f, cy - s * 0.36f, cx + s * 0.22f, cy + s * 0.36f);
                     c.drawRoundRect(rect, s * 0.08f, s * 0.08f, paint);
                     c.drawLine(cx - s * 0.06f, cy + s * 0.24f, cx + s * 0.06f, cy + s * 0.24f, paint);
+                    break;
+
+                case ICON_HEART:
+                case ICON_HEART_FILLED:
+                    paint.setStyle(icon == ICON_HEART_FILLED ? Paint.Style.FILL : Paint.Style.STROKE);
+                    path.reset();
+                    path.moveTo(cx, cy + s * 0.32f);
+                    path.cubicTo(cx - s * 0.44f, cy + s * 0.04f, cx - s * 0.40f, cy - s * 0.34f, cx, cy - s * 0.12f);
+                    path.cubicTo(cx + s * 0.40f, cy - s * 0.34f, cx + s * 0.44f, cy + s * 0.04f, cx, cy + s * 0.32f);
+                    path.close();
+                    c.drawPath(path, paint);
+                    break;
+
+                case ICON_STOP:
+                    paint.setStyle(Paint.Style.FILL);
+                    rect.set(cx - s * 0.24f, cy - s * 0.24f, cx + s * 0.24f, cy + s * 0.24f);
+                    c.drawRoundRect(rect, s * 0.06f, s * 0.06f, paint);
                     break;
             }
         }

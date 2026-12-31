@@ -91,6 +91,11 @@ public final class Prefs {
     private static final String KEY_VPN_PKG = "vpn_pkg";
     private static final String KEY_VPN_ONE_CLICK = "vpn_one_click";
 
+    private static final String KEY_YM_TOKEN = "ym_oauth_token";
+    private static final String KEY_YM_UID = "ym_uid";
+    private static final String KEY_YM_LOGIN = "ym_login";
+    private static final String KEY_CUSTOM_RADIO = "custom_radio_json";
+
     public static final int BACKDROP_SILK = 0;
     public static final int BACKDROP_WINTER_SNOW = 1;
     public static final int BACKDROP_FESTIVE_BOKEH = 2;
@@ -524,6 +529,61 @@ public final class Prefs {
 
     public boolean isVpnOneClick() { return sp.getBoolean(KEY_VPN_ONE_CLICK, true); }
     public void setVpnOneClick(boolean enabled) { sp.edit().putBoolean(KEY_VPN_ONE_CLICK, enabled).apply(); }
+
+    public String getYandexToken() { return sp.getString(KEY_YM_TOKEN, ""); }
+    public String getYandexUid() { return sp.getString(KEY_YM_UID, ""); }
+    public String getYandexLogin() { return sp.getString(KEY_YM_LOGIN, ""); }
+    public boolean hasYandexToken() { return !getYandexToken().isEmpty(); }
+
+    public void setYandexAccount(String token, String uid, String login) {
+        sp.edit()
+                .putString(KEY_YM_TOKEN, token != null ? token.trim() : "")
+                .putString(KEY_YM_UID, uid != null ? uid.trim() : "")
+                .putString(KEY_YM_LOGIN, login != null ? login.trim() : "")
+                .apply();
+    }
+
+    public void clearYandexAccount() {
+        sp.edit()
+                .remove(KEY_YM_TOKEN)
+                .remove(KEY_YM_UID)
+                .remove(KEY_YM_LOGIN)
+                .apply();
+    }
+
+    public JSONArray getCustomRadioStations() {
+        String raw = sp.getString(KEY_CUSTOM_RADIO, "[]");
+        try {
+            return (raw != null && !raw.isEmpty()) ? new JSONArray(raw) : new JSONArray();
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public void addCustomRadioStation(String name, String url) {
+        if (url == null || !url.trim().startsWith("https://")) return;
+        try {
+            JSONArray arr = getCustomRadioStations();
+            JSONObject o = new JSONObject();
+            String cleanName = (name != null && !name.trim().isEmpty()) ? name.trim() : "Custom Radio";
+            o.put("name", cleanName);
+            o.put("url", url.trim());
+            arr.put(o);
+            sp.edit().putString(KEY_CUSTOM_RADIO, arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public void removeCustomRadioStation(int index) {
+        try {
+            JSONArray arr = getCustomRadioStations();
+            if (index < 0 || index >= arr.length()) return;
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                if (i != index) next.put(arr.get(i));
+            }
+            sp.edit().putString(KEY_CUSTOM_RADIO, next.toString()).apply();
+        } catch (Exception ignored) {}
+    }
 
     public String exportToJson() {
         try {

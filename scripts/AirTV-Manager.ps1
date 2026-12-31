@@ -135,6 +135,9 @@ function Do-Install($Adb, $Target, [switch]$UpdateOnly) {
         & $Adb -s $Target shell "settings put secure enabled_notification_listeners `"$curMls`:$mls`"" | Out-Null
     }
 
+    # Allow 1-click OTA updates and Phone Wi-Fi APK installs without unknown-sources popup
+    & $Adb -s $Target shell "appops set com.airtv.launcher REQUEST_INSTALL_PACKAGES allow" 2>$null | Out-Null
+
     & $Adb -s $Target shell "am start -n com.airtv.launcher/.MainActivity" | Out-Null
     Write-Host "ГОТОВО! AirTV Launcher запущен на телевизоре." -ForegroundColor Green
 }
@@ -173,7 +176,7 @@ function Do-Status($Adb, $Target) {
 
 Clear-Host
 Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host "   AirTV Launcher 4.0 — Менеджер установки    " -ForegroundColor Cyan
+Write-Host "   AirTV Launcher 4.1 — Менеджер установки    " -ForegroundColor Cyan
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  [1] Установить AirTV Launcher (с бэкапом)"

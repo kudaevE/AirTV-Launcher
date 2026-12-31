@@ -13,12 +13,12 @@
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Скачать-v4.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.0.0" />
+    <img src="https://img.shields.io/badge/Скачать-v4.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.1.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-225%20КБ-14161B?style=for-the-badge" alt="APK Size 225 KB" />
+  <img src="https://img.shields.io/badge/APK-249%20КБ-14161B?style=for-the-badge" alt="APK Size 249 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,10 +51,10 @@
 
 На телевизорах с 1–1.5 ГБ оперативной памяти штатный лаунчер Android TV / Google TV занимает до 250 МБ ОЗУ и тормозит из-за рекламных баннеров и бесконечных рекомендаций. **AirTV** написан с нуля напрямую под чистый Android SDK (`aapt2 → javac → d8`), не содержит ни одной сторонней библиотеки и полностью засыпает до `0% CPU`, когда вы смотрите фильм или играете.
 
-| Параметр | AirTV Launcher 4.0 | Штатный Android TV / Google TV |
+| Параметр | AirTV Launcher 4.1 | Штатный Android TV / Google TV |
 | :--- | :--- | :--- |
-| **Размер APK** | **~225 КБ** *(включая шрифт Manrope, QR-кодер и Wi-Fi сервер)* | 60 – 150+ МБ |
-| **Память ОЗУ** | **~27–46 МБ PSS** *(Java Heap ~3.8 МБ)* | 80 – 250+ МБ |
+| **Размер APK** | **~249 КБ** *(включая шрифт Manrope, Яндекс Музыку, Радио, QR и Wi-Fi APK)* | 60 – 150+ МБ |
+| **Память ОЗУ** | **~27–40 МБ PSS** *(Java Heap ~2.8 МБ)* | 80 – 250+ МБ |
 | **Сторонние зависимости** | **0** *(чистая Java 11, без Gradle / AndroidX / Kotlin)* | Play Services, реклама, телеметрия |
 | **Нагрузка в фоне** | **0% CPU** и **0 открытых портов** вне настройки | Постоянная фоновая подгрузка лент |
 | **Совместимость** | **Android TV / Google TV / AOSP 8.0 – 15+** *(API 26–35+)* | Привязка к конкретной прошивке |
@@ -68,12 +68,22 @@
 <table>
   <tr>
     <td align="center" width="50%">
+      <img src="docs/screenshots/home-music.png" alt="Фоновая музыка и мини-плеер на главном экране" />
+      <br><sub><b>Фоновая музыка на главном экране (0% WebView)</b> — Яндекс Музыка и ТВ-Радио прямо за часами</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/music-hub.png" alt="Хаб AirTV Музыка — Яндекс Музыка и ТВ-Радио" />
+      <br><sub><b>AirTV Музыка</b> — «Моя волна», «Мне нравится», плейлисты, поиск + 8 HTTPS радиостанций</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="docs/screenshots/themes-bokeh.png" alt="Галерея из 7 тем с живым предпросмотром" />
       <br><sub><b>Живая галерея из 7 тем</b> — мгновенный предпросмотр <code>◀ ▶</code> прямо за часами</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/web-qr.png" alt="Настройка с телефона по QR-коду" />
-      <br><sub><b>Настройка с телефона по Wi-Fi (QR)</b> — обои, темы, город и переименование со смартфона</sub>
+      <img src="docs/screenshots/web-qr.png" alt="Настройка и установка APK с телефона по QR-коду" />
+      <br><sub><b>Телефон (QR + Wi-Fi)</b> — установка <code>.apk</code> на ТВ, вход в Яндекс Музыку, обои и темы</sub>
     </td>
   </tr>
   <tr>
@@ -117,7 +127,9 @@
     <td width="50%" valign="top">
       <h3>Дизайн, темы и кастомизация</h3>
       <ul>
-        <li><b>Настройка со смартфона (QR + Wi-Fi)</b> — встроенный HTTP-сервер с одноразовым токеном запускается <i>только</i> при открытии QR-окна (<code>0% CPU</code> после закрытия).</li>
+        <li><b>Нативная Яндекс Музыка + ТВ-Радио (0% WebView)</b> — фоновое воспроизведение прямо на главном экране и OLED-часах: <b>«Моя волна»</b>, <b>«Мне нравится»</b>, плейлисты, поиск, лайки <code>♥</code> и 8 встроенных HTTPS MP3 радиостанций (+ свои URL).</li>
+        <li><b>Установка APK с телефона по Wi-Fi (QR)</b> — потоковая передача любых <code>.apk</code> до 250 МБ прямо с телефона (буфер 16 КБ, без OOM на 1 ГБ ТВ) с мгновенным запуском установщика — полностью заменяет <i>Send Files to TV</i>.</li>
+        <li><b>Настройка со смартфона (QR + Wi-Fi)</b> — одноразовый 4-значный токен, <code>0% CPU</code> и закрытый порт после выхода.</li>
         <li><b>Свои обои</b> — загрузка фото с телефона или из <code>Download/airtv-wallpaper.jpg</code> с автоматической тёмной кинематографической виньеткой.</li>
         <li><b>5 акцентных цветов</b> — <i>Изумруд</i>, <i>Шампанское</i>, <i>Ледяной синий</i>, <i>Тёплый янтарь</i> и <i>Монохром</i>.</li>
         <li><b>Сетка 3–6 колонок + чистые постеры</b> — крупный режим <code>3 колонки</code> для 32" ТВ и родителей, скрытие подписей карточек и <b>переименование любого приложения</b>.</li>
@@ -162,7 +174,7 @@
 
 ### Способ 1 — Через ПК (Windows, macOS или Linux — рекомендуется)
 
-1. Скачайте **`AirTV-Launcher-4.0.0.zip`** со страницы [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) и распакуйте архив.
+1. Скачайте **`AirTV-Launcher-4.1.0.zip`** со страницы [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) и распакуйте архив.
 2. На телевизоре включите отладку по сети:  
    *Настройки → Настройки устройства → Об устройстве → 7 раз нажмите «Сборка» → Для разработчиков → Отладка по USB / сети*.
 3. Запустите менеджер *(скрипт **сам скачает официальный `adb` от Google**, если его нет)*:

@@ -13,13 +13,15 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * Zero-dependency pure-Java FileProvider serving ONLY our downloaded OTA update APK
- * (cacheDir/airtv-update.apk) over content:// for Android 8-15 package installation.
+ * Zero-dependency pure-Java FileProvider serving strictly two whitelisted APKs inside cacheDir:
+ * 1) airtv-update.apk   — GitHub Releases OTA self-update
+ * 2) airtv-sideload.apk — APK uploaded from phone over local Wi-Fi QR configurator
  */
 public final class AirFileProvider extends ContentProvider {
 
     public static final String AUTHORITY = "com.airtv.launcher.ota";
     public static final String APK_NAME = "airtv-update.apk";
+    public static final String SIDELOAD_APK_NAME = "airtv-sideload.apk";
 
     public static File getUpdateApkFile(Context ctx) {
         return new File(ctx.getCacheDir(), APK_NAME);
@@ -27,6 +29,21 @@ public final class AirFileProvider extends ContentProvider {
 
     public static Uri getUpdateApkUri() {
         return Uri.parse("content://" + AUTHORITY + "/" + APK_NAME);
+    }
+
+    public static File getSideloadApkFile(Context ctx) {
+        return new File(ctx.getCacheDir(), SIDELOAD_APK_NAME);
+    }
+
+    public static Uri getSideloadApkUri() {
+        return Uri.parse("content://" + AUTHORITY + "/" + SIDELOAD_APK_NAME);
+    }
+
+    private File resolveAllowedFile(Context ctx, Uri uri) {
+        String seg = uri != null ? uri.getLastPathSegment() : "";
+        if (APK_NAME.equals(seg)) return getUpdateApkFile(ctx);
+        if (SIDELOAD_APK_NAME.equals(seg)) return getSideloadApkFile(ctx);
+        return null;
     }
 
     @Override
@@ -43,7 +60,8 @@ public final class AirFileProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         Context ctx = getContext();
         if (ctx == null) return null;
-        File f = getUpdateApkFile(ctx);
+        File f = resolveAllowedFile(ctx, uri);
+        if (f == null) return null;
         String[] cols = (projection != null && projection.length > 0)
                 ? projection
                 : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
@@ -51,7 +69,7 @@ public final class AirFileProvider extends ContentProvider {
         Object[] row = new Object[cols.length];
         for (int i = 0; i < cols.length; i++) {
             if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) {
-                row[i] = APK_NAME;
+                row[i] = f.getName();
             } else if (OpenableColumns.SIZE.equals(cols[i])) {
                 row[i] = f.exists() ? f.length() : 0L;
             }
@@ -64,10 +82,9 @@ public final class AirFileProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         Context ctx = getContext();
         if (ctx == null) throw new FileNotFoundException("No context");
-        String seg = uri != null ? uri.getLastPathSegment() : "";
-        if (!APK_NAME.equals(seg)) throw new FileNotFoundException("Not allowed");
-        File f = getUpdateApkFile(ctx);
-        if (!f.exists()) throw new FileNotFoundException("Update APK missing");
+        File f = resolveAllowedFile(ctx, uri);
+        if (f == null) throw new FileNotFoundException("Not allowed");
+        if (!f.exists()) throw new FileNotFoundException("APK missing");
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
