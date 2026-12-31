@@ -99,8 +99,8 @@ $LinkArgs = @(
     "--java", $GenDir,
     "--min-sdk-version", "26",
     "--target-sdk-version", "35",
-    "--version-code", "12",
-    "--version-name", "6.0.0",
+    "--version-code", "13",
+    "--version-name", "6.0.1",
     "-o", $UnalignedApk
 )
 if (Test-Path $AssetsDir) { $LinkArgs += @("-A", $AssetsDir) }

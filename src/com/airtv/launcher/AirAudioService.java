@@ -57,6 +57,11 @@ public final class AirAudioService extends Service {
         t.setDaemon(true);
         return t;
     });
+    private final ExecutorService releaser = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "airtv-mp-release");
+        t.setDaemon(true);
+        return t;
+    });
     private final AtomicInteger playSeq = new AtomicInteger(0);
 
     private Prefs prefs;
@@ -231,6 +236,12 @@ public final class AirAudioService extends Service {
     public static boolean isWaveMode() {
         AirAudioService s = runningInstance;
         return s != null && s.mode == MODE_WAVE;
+    }
+
+    public static boolean isLikesMode() {
+        AirAudioService s = runningInstance;
+        return s != null && s.mode == MODE_LIST && s.sourceLabel != null
+                && (s.sourceLabel.contains("Мне нравится") || s.sourceLabel.contains("Liked"));
     }
 
     public static void playQueueIndex(Context ctx, int index) {
@@ -443,6 +454,7 @@ public final class AirAudioService extends Service {
             mediaSession = null;
         }
         io.shutdownNow();
+        releaser.shutdownNow();
         MediaControlHub.get().clearInternalState();
         super.onDestroy();
     }
@@ -1114,11 +1126,22 @@ public final class AirAudioService extends Service {
 
     private void releasePlayer() {
         releaseEqualizer();
-        MediaPlayer mp = player;
+        final MediaPlayer mp = player;
         player = null;
         if (mp != null) {
-            try { mp.reset(); } catch (Exception ignored) {}
-            try { mp.release(); } catch (Exception ignored) {}
+            try { mp.setOnPreparedListener(null); } catch (Exception ignored) {}
+            try { mp.setOnCompletionListener(null); } catch (Exception ignored) {}
+            try { mp.setOnErrorListener(null); } catch (Exception ignored) {}
+            // Offload blocking NuPlayer reset/release off the main UI thread to eliminate 1-3s TV stalls
+            try {
+                releaser.execute(() -> {
+                    try { mp.stop(); } catch (Exception ignored) {}
+                    try { mp.reset(); } catch (Exception ignored) {}
+                    try { mp.release(); } catch (Exception ignored) {}
+                });
+            } catch (Exception e) {
+                try { mp.release(); } catch (Exception ignored) {}
+            }
         }
     }
 

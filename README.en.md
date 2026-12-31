@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v6.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
+    <img src="https://img.shields.io/badge/Download-v6.0.1-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v6.0.1" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-297%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
+  <img src="https://img.shields.io/badge/APK-301%20KB-14161B?style=for-the-badge" alt="APK Size 301 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -53,7 +53,7 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
 
 | Metric | AirTV Launcher 6.0 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~297 KB** *(Manrope, Yandex Music TV Hub + Player + Karaoke + EQ + SFX + QR/APK)* | 60 – 150+ MB |
+| **APK Size** | **~301 KB** *(Manrope, Yandex Music TV Hub + Player + Karaoke + EQ + SFX + QR/APK)* | 60 – 150+ MB |
 | **RAM Footprint** | **~27–50 MB PSS** *(Java Heap ~3–4 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |
@@ -69,11 +69,21 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/now-playing-lyrics.png" alt="Redesigned Full-Screen Yandex Music TV Player v6.0" />
-      <br><sub><b>Redesigned Full-Screen Player (v6.0)</b> — real StackBlur album art backdrop, word-synced karaoke, <code>♥ / ⊘</code>, Shuffle/Repeat & <b>Lyrics · Queue · Sound</b> tabs</sub>
+      <br><sub><b>Full-Screen Yandex Music Player (v6.0.1)</b> — real StackBlur album art backdrop, word-synced karaoke, <code>♥ / ⊘</code>, Shuffle/Repeat & 4 tabs: <b>Lyrics · Queue · Wave · Sound</b></sub>
     </td>
     <td align="center" width="50%">
+      <img src="docs/screenshots/player-wave.png" alt="In-Player Wave Tab — manual Source and My Wave Mood selector" />
+      <br><sub><b>In-Player Wave Tab (v6.0.1)</b> — 1-click <b>My Wave / Liked / All Playlists</b> + manual mood, character & language chips with zero focus drops</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
       <img src="docs/screenshots/music-hub.png" alt="Full-Screen Yandex Music TV Hub with My Wave tuner and cover shelves" />
-      <br><sub><b>Full-Screen Yandex Music Hub</b> — My Wave with D-Pad mood/language tuner, Daily Playlist, Deja Vu, Premiere, Chart & My Playlists with real artwork</sub>
+      <br><sub><b>Full-Screen Yandex Music Hub</b> — My Wave, Daily Playlist, Deja Vu, Premiere, Chart, My Playlists, Visual Search & TV Radio</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/player-sound.png" alt="Sound Tab with 5-Band Hardware EQ Response Curve" />
+      <br><sub><b>Sound Tab</b> — genuine 5-band EQ frequency curve, inline lyrics sync (<code>±0.25s</code>), Sleep Timer & 320 kbps toggle</sub>
     </td>
   </tr>
   <tr>
@@ -82,18 +92,8 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
       <br><sub><b>Live Up Next Queue</b> — browse upcoming tracks with artwork and jump to any track in 1 click</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/player-sound.png" alt="Sound & Wave Tab with 5-Band Hardware EQ Response Curve" />
-      <br><sub><b>Sound & Wave Tab</b> — genuine 5-band EQ frequency curve, My Wave tuner, Sleep Timer, 320 kbps toggle & lyrics sync</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
       <img src="docs/screenshots/home-music.png" alt="Background music mini-player on Home screen" />
       <br><sub><b>Background Music on Home Screen (0% WebView)</b> — native Yandex Music & HTTPS TV Radio</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/now-playing-ambient.png" alt="Full-Screen Ambient Clock Mode" />
-      <br><sub><b>Ambient Clock Mode</b> — calm editorial clock for live TV Radio & instrumental tracks</sub>
     </td>
   </tr>
   <tr>
@@ -147,7 +147,7 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
     <td width="50%" valign="top">
       <h3>Design, Themes & Personalization</h3>
       <ul>
-        <li><b>Full-Screen Now Playing Stage + Word-Synced Karaoke + 5-Band EQ + Video Canvas</b> — Apple Music tvOS-inspired cover-art color mesh, crisp <code>400×400 ARGB_8888</code> studio-bevel artwork with looping <b>Yandex Music animated video covers (Canvas)</b>, real <b>5-band hardware Equalizer</b> (6 presets: <i>Flat / Bass / Vocal / Night / Club / Rock</i>), <b>28-bar cinema spectrum analyzer</b> with peak-hold caps, and 60 FPS feathered word-by-word karaoke lyrics (<b>Yandex LRC</b> + <b>LRCLIB</b>) + ambient clock fallback.</li>
+        <li><b>Full-Screen Yandex Music TV Hub & Player + Word-Synced Karaoke + 5-Band EQ + Video Canvas</b> — real-photo StackBlur album backdrop (9 KB RAM, <code>0% idle CPU</code>), looping <b>Yandex Music animated video covers (Canvas)</b>, 4 clean tabs (<b>Lyrics · Queue · Wave · Sound</b>), manual 1-click Source (<b>My Wave / Liked / Playlists</b>) & Mood tuner, real <b>5-band hardware Equalizer with frequency response curve</b> (6 presets), Sleep Timer, 320 kbps toggle, and word-synced karaoke (<b>Yandex LRC</b> + <b>LRCLIB</b>) with inline sync calibration.</li>
         <li><b>Procedural Tactile SFX Engine (PS5 / Cinema & Soft tvOS)</b> — 6 synthesized micro-sounds (move, confirm, back, toggle on/off, like <code>♥</code>) generated in memory (<b>0 KB audio files in APK</b>, <code>0% CPU</code> when idle).</li>
         <li><b>Apple TV Glass Sheen & Colored Card Halo</b> — subtle diagonal specular sweep and accent rim glow on focused cards.</li>
         <li><b>Native Yandex Music + HTTPS TV Radio (0% WebView)</b> — true background playback on Home & OLED Clock via Android <code>MediaPlayer</code>: <b>My Wave</b>, <b>Liked tracks</b>, playlists, search, <code>♥</code> likes, plus 8 verified HTTPS MP3 radio stations (+ custom URLs).</li>

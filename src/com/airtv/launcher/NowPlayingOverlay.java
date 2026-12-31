@@ -43,18 +43,22 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Full-Screen Yandex Music TV Studio Player (Zero-Slop Craft):
- * - Real-photo StackBlur album art backdrop under deep graphite veil (9 KB RAM, 0% idle CPU)
- * - Left: Pure 240dp cover art (+ seamless Yandex video canvas), Title/Artist + Like/Dislike,
- *   interactive D-Pad scrubber bar, airy frameless transport (Shuffle, Prev, Hero Play/Pause, Next, Repeat)
- * - Right: Clean 3-tab experience — Lyrics (Official Yandex LRC 60 FPS karaoke), Queue ("Далее"),
- *   and Sound & Wave (real 5-band EQ response curve, My Wave mood tuner, Sleep Timer, Sync, Audio Quality)
+ * Full-Screen Yandex Music TV Studio Player (Zero-Slop, Zero-Freeze):
+ * - Real-photo StackBlur album backdrop (9 KB RAM, 0% idle CPU)
+ * - Left: 240dp pure artwork (+ seamless Yandex video canvas), Title/Artist + Like/Dislike,
+ *   interactive D-Pad scrubber, airy frameless transport (Shuffle, Prev, Hero Play, Next, Repeat)
+ * - Right: 4 zero-freeze in-place studio tabs:
+ *   1) Текст — 30 FPS zero-GC editorial karaoke (Official Yandex LRC + ELRC + LRCLIB)
+ *   2) Далее — Live queue with real thumbnails & 1-click jump
+ *   3) Волна — Manual Source switcher (My Wave / Liked / Playlists) + Mood / Character / Language chips
+ *   4) Звук — Genuine 5-band EQ curve + presets, inline lyrics sync, Sleep Timer, 320/192 kbps, Stop
  */
 public final class NowPlayingOverlay {
 
     private static final int TAB_LYRICS = 0;
     private static final int TAB_QUEUE = 1;
-    private static final int TAB_SOUND = 2;
+    private static final int TAB_WAVE = 2;
+    private static final int TAB_SOUND = 3;
 
     private static final int TEXT_PRI = 0xFFF5F5F7;
     private static final int TEXT_SEC = 0xFF9E9EA8;
@@ -80,11 +84,13 @@ public final class NowPlayingOverlay {
         private final MainActivity host;
         private final Prefs prefs;
         private final Handler main = new Handler(Looper.getMainLooper());
+        private final SimpleDateFormat clockFmt;
+        private long lastClockMinute = -1L;
 
         private final BlurredArtBackdropView backdrop;
         private final TextView sourceLabel;
         private final TextView cornerClock;
-        private final TextView[] tabBtns = new TextView[3];
+        private final TextView[] tabBtns = new TextView[4];
         private int activeTab = TAB_LYRICS;
 
         private final CoverMediaStage coverStage;
@@ -113,9 +119,26 @@ public final class NowPlayingOverlay {
         private final SyncedLyricsView lyricsView;
         private final ScrollView queueScroll;
         private final LinearLayout queueList;
+        private final ScrollView waveScroll;
+        private final LinearLayout waveList;
         private final ScrollView soundScroll;
         private final LinearLayout soundList;
+
+        // In-place updatable Wave tab state (zero removeAllViews on click!)
+        private boolean wavePanelBuilt;
+        private String selMood;
+        private String selDiv;
+        private String selLang;
+        private final List<Runnable> waveRefreshers = new ArrayList<>();
+
+        // In-place updatable Sound tab state (zero removeAllViews on click!)
+        private boolean soundPanelBuilt;
         private EqCurveView eqCurveView;
+        private final List<Runnable> eqRefreshers = new ArrayList<>();
+        private TextView trackSyncValTv;
+        private TextView globalSyncValTv;
+        private TextView sleepValTv;
+        private TextView qualityValTv;
 
         private String lastLyricsKey = "";
         private LyricsService.LyricsData currentLyrics = LyricsService.LyricsData.NONE;
@@ -130,7 +153,7 @@ public final class NowPlayingOverlay {
             public void run() {
                 if (!tickRunning) return;
                 updateProgressAndLyrics();
-                main.postDelayed(this, 100L);
+                main.postDelayed(this, 160L);
             }
         };
 
@@ -138,13 +161,17 @@ public final class NowPlayingOverlay {
             super(ctx);
             this.host = host;
             this.prefs = host.getPrefs();
+            this.clockFmt = new SimpleDateFormat(prefs.isClock24h() ? "HH:mm" : "h:mm a", I18n.locale());
+            this.selMood = prefs.getWaveMood();
+            this.selDiv = prefs.getWaveDiversity();
+            this.selLang = prefs.getWaveLang();
             setClickable(true);
 
-            // Layer 0: Genuine blurred album art photo under deep graphite cinema veil
+            // Layer 0: Real-photo StackBlur album backdrop
             backdrop = new BlurredArtBackdropView(ctx);
             addView(backdrop, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            // Layer 1: Main Shell on strict 4dp scale
+            // Layer 1: Main Shell on 4dp scale
             LinearLayout shell = new LinearLayout(ctx);
             shell.setOrientation(LinearLayout.VERTICAL);
             int padX = Ui.dp(ctx, prefs.isOverscanSafe() ? 52 : 40);
@@ -152,7 +179,7 @@ public final class NowPlayingOverlay {
             shell.setPadding(padX, padY, padX, padY);
             addView(shell, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            // TOP QUIET CHROME BAR (Source left | 3 clean mode tabs | Tabular clock right)
+            // TOP QUIET CHROME BAR (Source left | 4 clean tabs | Tabular clock right)
             LinearLayout topBar = new LinearLayout(ctx);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -167,16 +194,16 @@ public final class NowPlayingOverlay {
             sourceLabel.setEllipsize(TextUtils.TruncateAt.END);
             topBar.addView(sourceLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            // 3 quiet tabs: Текст · Далее · Звук
             LinearLayout tabGroup = new LinearLayout(ctx);
             tabGroup.setOrientation(LinearLayout.HORIZONTAL);
             tabGroup.setGravity(Gravity.CENTER_VERTICAL);
             String[] tabNames = {
                     I18n.t("Текст", "Lyrics"),
                     I18n.t("Далее", "Queue"),
+                    I18n.t("Волна", "Wave"),
                     I18n.t("Звук", "Sound")
             };
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 final int tabIdx = i;
                 TextView tb = new TextView(ctx);
                 tb.setTypeface(Ui.FONT_MEDIUM);
@@ -185,7 +212,7 @@ public final class NowPlayingOverlay {
                 tb.setFocusable(true);
                 tb.setFocusableInTouchMode(true);
                 tb.setClickable(true);
-                tb.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 6), Ui.dp(ctx, 14), Ui.dp(ctx, 6));
+                tb.setPadding(Ui.dp(ctx, 13), Ui.dp(ctx, 6), Ui.dp(ctx, 13), Ui.dp(ctx, 6));
                 tb.setOnFocusChangeListener((v, f) -> {
                     if (f) Ui.playClick(v, prefs);
                     styleTab(tabIdx, f);
@@ -202,7 +229,7 @@ public final class NowPlayingOverlay {
             }
             LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            tgLp.rightMargin = Ui.dp(ctx, 20);
+            tgLp.rightMargin = Ui.dp(ctx, 18);
             topBar.addView(tabGroup, tgLp);
 
             cornerClock = new TextView(ctx);
@@ -234,14 +261,13 @@ public final class NowPlayingOverlay {
             lcLp.rightMargin = Ui.dp(ctx, 40);
             split.addView(leftCol, lcLp);
 
-            // Hero Artwork (240dp pure studio frame, zero AI sheen, zero glow halo)
             int coverSize = Ui.dp(ctx, 240);
             coverStage = new CoverMediaStage(ctx);
             LinearLayout.LayoutParams covLp = new LinearLayout.LayoutParams(coverSize, coverSize);
             covLp.bottomMargin = Ui.dp(ctx, 20);
             leftCol.addView(coverStage, covLp);
 
-            // Metadata + Like / Dislike row
+            // Metadata + Like / Dislike
             LinearLayout metaRow = new LinearLayout(ctx);
             metaRow.setOrientation(LinearLayout.HORIZONTAL);
             metaRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -290,7 +316,6 @@ public final class NowPlayingOverlay {
             dlLp.leftMargin = Ui.dp(ctx, 4);
             metaRow.addView(dislikeBtn, dlLp);
 
-            // Live Radio quiet label (only shown on radio)
             liveRadioLabel = new TextView(ctx);
             liveRadioLabel.setTypeface(Ui.FONT_REGULAR);
             Ui.setTextSizeU(liveRadioLabel, 12f);
@@ -303,7 +328,7 @@ public final class NowPlayingOverlay {
             lrLp.bottomMargin = Ui.dp(ctx, 16);
             leftCol.addView(liveRadioLabel, lrLp);
 
-            // Interactive Scrubber Bar (focusable! ◀ ▶ seeks ±10s directly!)
+            // Interactive Scrubber Bar
             progressRow = new LinearLayout(ctx);
             progressRow.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
@@ -418,12 +443,6 @@ public final class NowPlayingOverlay {
                 Ui.playConfirm(this, prefs);
                 MediaControlHub.get().togglePlayPause(ctx);
             });
-            playBtn.setOnLongClickListener(v -> {
-                Ui.playBack(this, prefs);
-                AirAudioService.stopPlayback(ctx);
-                host.dismissOverlay();
-                return true;
-            });
             playGlyph = plG[0];
 
             View nextBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_NEXT, 42, 18, null, () -> {
@@ -454,7 +473,7 @@ public final class NowPlayingOverlay {
             rpLp.leftMargin = tGap;
             transport.addView(repeatBtn, rpLp);
 
-            // RIGHT COLUMN (58%): 3 switchable panes (Lyrics | Queue | Sound & Wave)
+            // RIGHT COLUMN (58%): 4 switchable panes (Lyrics | Queue | Wave | Sound)
             FrameLayout rightStage = new FrameLayout(ctx);
             split.addView(rightStage, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.MATCH_PARENT, 0.58f));
@@ -470,6 +489,15 @@ public final class NowPlayingOverlay {
             queueList.setOrientation(LinearLayout.VERTICAL);
             queueScroll.addView(queueList);
             rightStage.addView(queueScroll, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+            waveScroll = new ScrollView(ctx);
+            waveScroll.setVerticalScrollBarEnabled(false);
+            waveScroll.setVisibility(View.GONE);
+            waveList = new LinearLayout(ctx);
+            waveList.setOrientation(LinearLayout.VERTICAL);
+            waveScroll.addView(waveList);
+            rightStage.addView(waveScroll, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
             soundScroll = new ScrollView(ctx);
@@ -489,14 +517,16 @@ public final class NowPlayingOverlay {
 
         private void switchTab(int idx) {
             activeTab = idx;
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 styleTab(i, tabBtns[i].isFocused());
             }
             lyricsView.setVisibility(idx == TAB_LYRICS ? View.VISIBLE : View.GONE);
             queueScroll.setVisibility(idx == TAB_QUEUE ? View.VISIBLE : View.GONE);
+            waveScroll.setVisibility(idx == TAB_WAVE ? View.VISIBLE : View.GONE);
             soundScroll.setVisibility(idx == TAB_SOUND ? View.VISIBLE : View.GONE);
             if (idx == TAB_QUEUE) rebuildQueuePanel(getContext());
-            else if (idx == TAB_SOUND) rebuildSoundPanel(getContext());
+            else if (idx == TAB_WAVE) ensureWavePanelBuilt(getContext());
+            else if (idx == TAB_SOUND) ensureSoundPanelBuilt(getContext());
         }
 
         private void styleTab(int idx, boolean focused) {
@@ -531,7 +561,9 @@ public final class NowPlayingOverlay {
             }
         }
 
+        // --- TAB 1: QUEUE ("Далее") ---
         private void rebuildQueuePanel(Context ctx) {
+            boolean focusInsideQueue = queueScroll.findFocus() != null;
             queueList.removeAllViews();
             List<YandexMusicApi.TrackItem> q = AirAudioService.getQueueSnapshot();
             int curIdx = AirAudioService.getQueueIndex();
@@ -549,6 +581,7 @@ public final class NowPlayingOverlay {
             hLp.bottomMargin = Ui.dp(ctx, 12);
             queueList.addView(hdr, hLp);
 
+            View firstRow = null;
             int start = Math.max(0, curIdx);
             int limit = Math.min(q.size(), start + 24);
             for (int i = start; i < limit; i++) {
@@ -565,7 +598,6 @@ public final class NowPlayingOverlay {
                 row.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 8), Ui.dp(ctx, 12), Ui.dp(ctx, 8));
                 row.setBackground(makeRowSelector(ctx, isCurrent));
 
-                // Quiet active marker bar on current track
                 View bar = new View(ctx);
                 bar.setBackgroundColor(isCurrent ? Ui.COLOR_YM_YELLOW : 0x00000000);
                 LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 3), Ui.dp(ctx, 24));
@@ -633,19 +665,223 @@ public final class NowPlayingOverlay {
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 rLp.bottomMargin = Ui.dp(ctx, 4);
                 queueList.addView(row, rLp);
+                if (firstRow == null) firstRow = row;
+            }
+            if (focusInsideQueue && firstRow != null) {
+                firstRow.post(firstRow::requestFocus);
             }
         }
 
-        private void rebuildSoundPanel(Context ctx) {
-            soundList.removeAllViews();
+        // --- TAB 2: WAVE & SOURCE STUDIO ("Волна") — 100% IN-PLACE, ZERO FOCUS LOSS! ---
+        private interface StrSup { String get(); }
+        private interface StrAct { void run(String val); }
 
-            // 1. REAL 5-BAND EQUALIZER FREQUENCY CURVE + 6 PRESET CHIPS
-            addSoundSectionHeader(ctx, I18n.t("Эквалайзер (5 полос)", "Equalizer (5-band)"));
+        private void ensureWavePanelBuilt(Context ctx) {
+            selMood = prefs.getWaveMood();
+            selDiv = prefs.getWaveDiversity();
+            selLang = prefs.getWaveLang();
+            if (wavePanelBuilt) {
+                refreshWaveChipsInPlace();
+                return;
+            }
+            wavePanelBuilt = true;
+            waveList.removeAllViews();
+            waveRefreshers.clear();
+
+            // 1. Source Switcher: Моя волна | Мне нравится | Все плейлисты
+            addSectionHeader(ctx, waveList, I18n.t("Источник музыки", "Music source"));
+            LinearLayout srcRow = new LinearLayout(ctx);
+            srcRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            srLp.bottomMargin = Ui.dp(ctx, 18);
+            waveList.addView(srcRow, srLp);
+
+            TextView srcWave = makeInPlaceChip(ctx, I18n.t("Моя волна", "My Wave"),
+                    AirAudioService::isWaveMode, () -> {
+                        Ui.playConfirm(this, prefs);
+                        AirAudioService.applyWaveSettingsAndRestart(ctx, selMood, selDiv, selLang);
+                        refreshWaveChipsInPlace();
+                    });
+            TextView srcLikes = makeInPlaceChip(ctx, I18n.t("Мне нравится", "Liked tracks"),
+                    AirAudioService::isLikesMode, () -> {
+                        Ui.playConfirm(this, prefs);
+                        AirAudioService.playYandexLikes(ctx);
+                        refreshWaveChipsInPlace();
+                    });
+            TextView srcHub = makeInPlaceChip(ctx, I18n.t("Все плейлисты ›", "All playlists ›"),
+                    () -> false, () -> {
+                        Ui.playConfirm(this, prefs);
+                        host.showOverlay(MusicHubOverlay.build(ctx, host), null);
+                    });
+
+            srcRow.addView(srcWave, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams slLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            slLp.leftMargin = Ui.dp(ctx, 8);
+            srcRow.addView(srcLikes, slLp);
+            LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            shLp.leftMargin = Ui.dp(ctx, 8);
+            srcRow.addView(srcHub, shLp);
+
+            if (prefs.hasYandexToken()) {
+                // 2. Manual Mood Chips (all 5 visible at once!)
+                addSectionHeader(ctx, waveList, I18n.t("Настроение Моей волны", "My Wave mood"));
+                addWaveChipRow(ctx,
+                        new String[]{"all", "active", "fun", "calm", "sad"},
+                        new String[]{
+                                I18n.t("Любое", "Any"), I18n.t("Бодрое", "Energetic"),
+                                I18n.t("Весёлое", "Upbeat"), I18n.t("Спокойное", "Calm"),
+                                I18n.t("Грустное", "Sad")
+                        }, () -> selMood, v -> {
+                            selMood = v;
+                            prefs.setWaveMood(v);
+                            refreshWaveChipsInPlace();
+                        });
+
+                // 3. Character Chips
+                addSectionHeader(ctx, waveList, I18n.t("Характер треков", "Track discovery"));
+                addWaveChipRow(ctx,
+                        new String[]{"default", "favorite", "discover", "popular"},
+                        new String[]{
+                                I18n.t("Обычный", "Balanced"), I18n.t("Любимое", "Favorites"),
+                                I18n.t("Незнакомое", "Discovery"), I18n.t("Популярное", "Popular")
+                        }, () -> selDiv, v -> {
+                            selDiv = v;
+                            prefs.setWaveDiversity(v);
+                            refreshWaveChipsInPlace();
+                        });
+
+                // 4. Language Chips
+                addSectionHeader(ctx, waveList, I18n.t("Язык", "Language"));
+                addWaveChipRow(ctx,
+                        new String[]{"any", "russian", "not-russian", "without-words"},
+                        new String[]{
+                                I18n.t("Любой", "Any"), I18n.t("Русский", "Russian"),
+                                I18n.t("Иностранный", "Foreign"), I18n.t("Без слов", "Instrumental")
+                        }, () -> selLang, v -> {
+                            selLang = v;
+                            prefs.setWaveLang(v);
+                            refreshWaveChipsInPlace();
+                        });
+
+                // 5. Explicit Apply & Reset Row (pick multiple filters, then launch cleanly in 1 click!)
+                LinearLayout actRow = new LinearLayout(ctx);
+                actRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                aLp.topMargin = Ui.dp(ctx, 8);
+                waveList.addView(actRow, aLp);
+
+                TextView applyBtn = new TextView(ctx);
+                applyBtn.setTypeface(Ui.FONT_MEDIUM);
+                Ui.setTextSizeU(applyBtn, 13f);
+                applyBtn.setGravity(Gravity.CENTER);
+                applyBtn.setText(I18n.t("Применить и запустить волну", "Apply & start My Wave"));
+                applyBtn.setTextColor(INK_DARK);
+                applyBtn.setFocusable(true);
+                applyBtn.setFocusableInTouchMode(true);
+                applyBtn.setClickable(true);
+                applyBtn.setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 10), Ui.dp(ctx, 16), Ui.dp(ctx, 10));
+                applyBtn.setBackground(makePresetChipBg(ctx, true));
+                applyBtn.setOnFocusChangeListener((v, f) -> { if (f) Ui.playClick(v, prefs); });
+                applyBtn.setOnClickListener(v -> {
+                    Ui.playConfirm(this, prefs);
+                    AirAudioService.applyWaveSettingsAndRestart(ctx, selMood, selDiv, selLang);
+                    Toast.makeText(ctx, I18n.t("Волна обновлена: ", "Wave updated: ")
+                            + Prefs.describeWaveSettings(prefs), Toast.LENGTH_SHORT).show();
+                    refreshWaveChipsInPlace();
+                });
+                actRow.addView(applyBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView resetBtn = makeInPlaceChip(ctx, I18n.t("Сбросить", "Reset"), () -> false, () -> {
+                    Ui.playClick(this, prefs);
+                    selMood = "all";
+                    selDiv = "default";
+                    selLang = "any";
+                    prefs.setWaveMood(selMood);
+                    prefs.setWaveDiversity(selDiv);
+                    prefs.setWaveLang(selLang);
+                    refreshWaveChipsInPlace();
+                });
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT);
+                rLp.leftMargin = Ui.dp(ctx, 8);
+                actRow.addView(resetBtn, rLp);
+            }
+            refreshWaveChipsInPlace();
+        }
+
+        private interface BoolSup { boolean get(); }
+
+        private TextView makeInPlaceChip(Context ctx, String label, BoolSup isSelected, Runnable onClick) {
+            TextView chip = new TextView(ctx);
+            chip.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(chip, 12f);
+            chip.setText(label);
+            chip.setGravity(Gravity.CENTER);
+            chip.setFocusable(true);
+            chip.setFocusableInTouchMode(true);
+            chip.setClickable(true);
+            chip.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 9), Ui.dp(ctx, 10), Ui.dp(ctx, 9));
+
+            Runnable updater = () -> {
+                boolean sel = isSelected.get();
+                boolean foc = chip.isFocused();
+                chip.setBackground(makePresetChipBg(ctx, sel));
+                chip.setTextColor((foc || sel) ? INK_DARK : TEXT_PRI);
+            };
+            waveRefreshers.add(updater);
+
+            chip.setOnFocusChangeListener((v, f) -> {
+                if (f) Ui.playClick(v, prefs);
+                boolean sel = isSelected.get();
+                chip.setTextColor((f || sel) ? INK_DARK : TEXT_PRI);
+            });
+            chip.setOnClickListener(v -> onClick.run());
+            return chip;
+        }
+
+        private void addWaveChipRow(Context ctx, String[] keys, String[] labels, StrSup getter, StrAct onPick) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = Ui.dp(ctx, 14);
+            waveList.addView(row, rLp);
+
+            for (int i = 0; i < keys.length; i++) {
+                final String k = keys[i];
+                TextView chip = makeInPlaceChip(ctx, labels[i], () -> k.equals(getter.get()), () -> {
+                    Ui.playToggle(this, prefs, true);
+                    onPick.run(k);
+                });
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) cLp.leftMargin = Ui.dp(ctx, 6);
+                row.addView(chip, cLp);
+            }
+        }
+
+        private void refreshWaveChipsInPlace() {
+            for (Runnable r : waveRefreshers) r.run();
+        }
+
+        // --- TAB 3: SOUND & EQ ("Звук") — 100% IN-PLACE, ZERO FOCUS LOSS! ---
+        private void ensureSoundPanelBuilt(Context ctx) {
+            if (soundPanelBuilt) {
+                refreshSoundValuesInPlace();
+                return;
+            }
+            soundPanelBuilt = true;
+            soundList.removeAllViews();
+            eqRefreshers.clear();
+
+            // 1. REAL 5-BAND EQUALIZER CURVE + 6 IN-PLACE PRESET CHIPS
+            addSectionHeader(ctx, soundList, I18n.t("Эквалайзер (5 полос)", "Equalizer (5-band)"));
 
             eqCurveView = new EqCurveView(ctx);
             eqCurveView.setPreset(prefs.getEqPreset());
             LinearLayout.LayoutParams eqcLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 92));
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 90));
             eqcLp.bottomMargin = Ui.dp(ctx, 10);
             soundList.addView(eqCurveView, eqcLp);
 
@@ -656,10 +892,8 @@ public final class NowPlayingOverlay {
             eqrLp.bottomMargin = Ui.dp(ctx, 18);
             soundList.addView(eqRow, eqrLp);
 
-            int curEq = prefs.getEqPreset();
             for (int i = 0; i < Prefs.EQ_COUNT; i++) {
                 final int preset = i;
-                boolean sel = (i == curEq);
                 TextView chip = new TextView(ctx);
                 chip.setTypeface(Ui.FONT_MEDIUM);
                 Ui.setTextSizeU(chip, 11.8f);
@@ -668,97 +902,146 @@ public final class NowPlayingOverlay {
                 chip.setFocusable(true);
                 chip.setFocusableInTouchMode(true);
                 chip.setClickable(true);
-                chip.setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 7), Ui.dp(ctx, 6), Ui.dp(ctx, 7));
-                chip.setBackground(makePresetChipBg(ctx, sel));
-                chip.setTextColor(sel ? INK_DARK : TEXT_PRI);
+                chip.setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 8), Ui.dp(ctx, 6), Ui.dp(ctx, 8));
+
+                Runnable updater = () -> {
+                    boolean sel = (prefs.getEqPreset() == preset);
+                    boolean foc = chip.isFocused();
+                    chip.setBackground(makePresetChipBg(ctx, sel));
+                    chip.setTextColor((foc || sel) ? INK_DARK : TEXT_PRI);
+                };
+                eqRefreshers.add(updater);
+
                 chip.setOnFocusChangeListener((v, f) -> {
                     if (f) Ui.playClick(v, prefs);
+                    boolean sel = (prefs.getEqPreset() == preset);
                     chip.setTextColor((f || sel) ? INK_DARK : TEXT_PRI);
                 });
                 chip.setOnClickListener(v -> {
                     AirAudioService.applyEqualizerPreset(ctx, preset);
                     Ui.playToggle(this, prefs, preset != Prefs.EQ_FLAT);
-                    rebuildSoundPanel(ctx);
+                    refreshSoundValuesInPlace();
                 });
                 LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
                 if (i > 0) cLp.leftMargin = Ui.dp(ctx, 6);
                 eqRow.addView(chip, cLp);
             }
 
-            // 2. MY WAVE LIVE TUNER (when signed into Yandex Music)
-            if (prefs.hasYandexToken()) {
-                addSoundSectionHeader(ctx, I18n.t("Настройка Моей волны", "My Wave tuning"));
+            // 2. INLINE LYRICS SYNC CALIBRATION (−0.25с | value | +0.25с | 0.0с)
+            addSectionHeader(ctx, soundList, I18n.t("Синхрон текста", "Lyrics sync"));
 
-                addSoundRow(ctx, I18n.t("Настроение", "Mood"), waveMoodLabel(prefs.getWaveMood()), () -> {
-                    String next = nextIn(prefs.getWaveMood(), new String[]{"all", "active", "fun", "calm", "sad"});
-                    AirAudioService.applyWaveSettingsAndRestart(ctx, next, prefs.getWaveDiversity(), prefs.getWaveLang());
-                    Ui.playToggle(this, prefs, !"all".equals(next));
-                    rebuildSoundPanel(ctx);
-                });
+            LinearLayout syncBar = new LinearLayout(ctx);
+            syncBar.setOrientation(LinearLayout.HORIZONTAL);
+            syncBar.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            sbLp.bottomMargin = Ui.dp(ctx, 8);
+            soundList.addView(syncBar, sbLp);
 
-                addSoundRow(ctx, I18n.t("Характер треков", "Character"), waveDivLabel(prefs.getWaveDiversity()), () -> {
-                    String next = nextIn(prefs.getWaveDiversity(), new String[]{"default", "favorite", "discover", "popular"});
-                    AirAudioService.applyWaveSettingsAndRestart(ctx, prefs.getWaveMood(), next, prefs.getWaveLang());
-                    Ui.playToggle(this, prefs, !"default".equals(next));
-                    rebuildSoundPanel(ctx);
-                });
+            View minusBtn = makeInlineMiniBtn(ctx, "−0.25с", () -> {
+                if (!lastLyricsKey.isEmpty()) {
+                    nudgeSyncOffset(-250);
+                    refreshSoundValuesInPlace();
+                }
+            });
+            trackSyncValTv = new TextView(ctx);
+            trackSyncValTv.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(trackSyncValTv, 12.5f);
+            trackSyncValTv.setFontFeatureSettings("tnum");
+            trackSyncValTv.setTextColor(TEXT_PRI);
+            trackSyncValTv.setGravity(Gravity.CENTER);
 
-                addSoundRow(ctx, I18n.t("Язык", "Language"), waveLangLabel(prefs.getWaveLang()), () -> {
-                    String next = nextIn(prefs.getWaveLang(), new String[]{"any", "russian", "not-russian", "without-words"});
-                    AirAudioService.applyWaveSettingsAndRestart(ctx, prefs.getWaveMood(), prefs.getWaveDiversity(), next);
-                    Ui.playToggle(this, prefs, !"any".equals(next));
-                    rebuildSoundPanel(ctx);
-                });
-            }
+            View plusBtn = makeInlineMiniBtn(ctx, "+0.25с", () -> {
+                if (!lastLyricsKey.isEmpty()) {
+                    nudgeSyncOffset(+250);
+                    refreshSoundValuesInPlace();
+                }
+            });
+            View resetSyncBtn = makeInlineMiniBtn(ctx, I18n.t("Сброс", "Reset"), () -> {
+                if (!lastLyricsKey.isEmpty()) {
+                    prefs.setTrackLyricOffsetMs(lastLyricsKey, 0);
+                    lyricsView.setTrackOffsetMs(0, true);
+                    Ui.playClick(this, prefs);
+                    refreshSoundValuesInPlace();
+                }
+            });
 
-            // 3. PLAYBACK, SYNC & SLEEP TIMER
-            addSoundSectionHeader(ctx, I18n.t("Воспроизведение и синхрон", "Playback & sync"));
+            syncBar.addView(minusBtn, new LinearLayout.LayoutParams(Ui.dp(ctx, 76), Ui.dp(ctx, 34)));
+            syncBar.addView(trackSyncValTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            syncBar.addView(plusBtn, new LinearLayout.LayoutParams(Ui.dp(ctx, 76), Ui.dp(ctx, 34)));
+            LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 72), Ui.dp(ctx, 34));
+            rsLp.leftMargin = Ui.dp(ctx, 6);
+            syncBar.addView(resetSyncBtn, rsLp);
 
-            if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
-                int trOff = prefs.getTrackLyricOffsetMs(lastLyricsKey);
-                addSoundRow(ctx, I18n.t("Сдвиг текста этого трека", "Track lyrics offset"),
-                        Prefs.formatSyncOffsetMs(trOff), () -> {
-                            int next = trOff + 250;
-                            if (next > 1500) next = -1500;
-                            prefs.setTrackLyricOffsetMs(lastLyricsKey, next);
-                            lyricsView.setTrackOffsetMs(next, true);
-                            Ui.playClick(this, prefs);
-                            rebuildSoundPanel(ctx);
-                        });
-            }
+            globalSyncValTv = addInPlaceSoundRow(ctx, I18n.t("Задержка ТВ / Bluetooth", "Global TV / BT delay"), () -> {
+                int next = prefs.cycleLyricGlobalOffsetMs();
+                Ui.playToggle(this, prefs, next != 0);
+                refreshSoundValuesInPlace();
+            });
 
-            addSoundRow(ctx, I18n.t("Задержка ТВ / Bluetooth", "Global TV / BT delay"),
-                    Prefs.formatSyncOffsetMs(prefs.getLyricGlobalOffsetMs()), () -> {
-                        int next = prefs.cycleLyricGlobalOffsetMs();
-                        Ui.playToggle(this, prefs, next != 0);
-                        rebuildSoundPanel(ctx);
-                    });
+            // 3. PLAYBACK CONTROLS
+            addSectionHeader(ctx, soundList, I18n.t("Воспроизведение", "Playback"));
 
-            int sleepMin = AirAudioService.getSleepTimerRemainingMin();
-            addSoundRow(ctx, I18n.t("Таймер сна", "Sleep timer"),
-                    sleepMin > 0 ? (sleepMin + I18n.t(" мин", " min")) : I18n.t("Выкл", "Off"), () -> {
-                        int next = AirAudioService.cycleSleepTimer(ctx);
-                        Ui.playToggle(this, prefs, next > 0);
-                        rebuildSoundPanel(ctx);
-                    });
+            sleepValTv = addInPlaceSoundRow(ctx, I18n.t("Таймер сна", "Sleep timer"), () -> {
+                int next = AirAudioService.cycleSleepTimer(ctx);
+                Ui.playToggle(this, prefs, next > 0);
+                refreshSoundValuesInPlace();
+            });
 
-            boolean hq = prefs.isAudioHighQuality();
-            addSoundRow(ctx, I18n.t("Качество аудио", "Audio quality"),
-                    hq ? I18n.t("Высокое · 320 kbps", "High · 320 kbps")
-                            : I18n.t("Оптимальное · 192 kbps", "Balanced · 192 kbps"), () -> {
-                        prefs.setAudioHighQuality(!hq);
-                        Ui.playToggle(this, prefs, !hq);
-                        rebuildSoundPanel(ctx);
-                    });
+            qualityValTv = addInPlaceSoundRow(ctx, I18n.t("Качество аудио", "Audio quality"), () -> {
+                boolean next = !prefs.isAudioHighQuality();
+                prefs.setAudioHighQuality(next);
+                Ui.playToggle(this, prefs, next);
+                refreshSoundValuesInPlace();
+            });
 
-            addSoundRow(ctx, I18n.t("Остановить плеер", "Stop playback"), "", () -> {
+            addInPlaceSoundRow(ctx, I18n.t("Остановить плеер", "Stop playback"), () -> {
                 Ui.playBack(this, prefs);
                 AirAudioService.stopPlayback(ctx);
                 host.dismissOverlay();
             });
+
+            refreshSoundValuesInPlace();
         }
 
-        private void addSoundSectionHeader(Context ctx, String text) {
+        private void refreshSoundValuesInPlace() {
+            if (eqCurveView != null) eqCurveView.setPreset(prefs.getEqPreset());
+            for (Runnable r : eqRefreshers) r.run();
+            if (trackSyncValTv != null) {
+                int trOff = !lastLyricsKey.isEmpty() ? prefs.getTrackLyricOffsetMs(lastLyricsKey) : 0;
+                trackSyncValTv.setText(Prefs.formatSyncOffsetMs(trOff));
+            }
+            if (globalSyncValTv != null) {
+                globalSyncValTv.setText(Prefs.formatSyncOffsetMs(prefs.getLyricGlobalOffsetMs()));
+            }
+            if (sleepValTv != null) {
+                int min = AirAudioService.getSleepTimerRemainingMin();
+                sleepValTv.setText(min > 0 ? (min + I18n.t(" мин", " min")) : I18n.t("Выкл", "Off"));
+            }
+            if (qualityValTv != null) {
+                qualityValTv.setText(prefs.isAudioHighQuality()
+                        ? I18n.t("Высокое · 320 kbps", "High · 320 kbps")
+                        : I18n.t("Оптимальное · 192 kbps", "Balanced · 192 kbps"));
+            }
+        }
+
+        private View makeInlineMiniBtn(Context ctx, String text, Runnable onClick) {
+            TextView tv = new TextView(ctx);
+            tv.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(tv, 12f);
+            tv.setText(text);
+            tv.setGravity(Gravity.CENTER);
+            tv.setFocusable(true);
+            tv.setFocusableInTouchMode(true);
+            tv.setClickable(true);
+            tv.setBackground(makeRowSelector(ctx, true));
+            tv.setTextColor(Ui.createInvertedTextColors(TEXT_PRI));
+            tv.setOnFocusChangeListener((v, f) -> { if (f) Ui.playClick(v, prefs); });
+            tv.setOnClickListener(v -> onClick.run());
+            return tv;
+        }
+
+        private void addSectionHeader(Context ctx, LinearLayout parent, String text) {
             TextView tv = new TextView(ctx);
             tv.setTypeface(Ui.FONT_MEDIUM);
             Ui.setTextSizeU(tv, 12f);
@@ -768,10 +1051,10 @@ public final class NowPlayingOverlay {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.topMargin = Ui.dp(ctx, 4);
             lp.bottomMargin = Ui.dp(ctx, 8);
-            soundList.addView(tv, lp);
+            parent.addView(tv, lp);
         }
 
-        private void addSoundRow(Context ctx, String title, String value, Runnable onClick) {
+        private TextView addInPlaceSoundRow(Context ctx, String title, Runnable onClick) {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -789,21 +1072,20 @@ public final class NowPlayingOverlay {
             t.setText(title);
             row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            if (value != null && !value.isEmpty()) {
-                TextView v = new TextView(ctx);
-                v.setTypeface(Ui.FONT_REGULAR);
-                Ui.setTextSizeU(v, 12.5f);
-                v.setTextColor(Ui.createInvertedSubtextColors());
-                v.setDuplicateParentStateEnabled(true);
-                v.setText(value);
-                row.addView(v);
-            }
+            TextView valTv = new TextView(ctx);
+            valTv.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(valTv, 12.5f);
+            valTv.setTextColor(Ui.createInvertedSubtextColors());
+            valTv.setDuplicateParentStateEnabled(true);
+            row.addView(valTv);
+
             row.setOnFocusChangeListener((vw, f) -> { if (f) Ui.playClick(vw, prefs); });
             row.setOnClickListener(vw -> onClick.run());
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rLp.bottomMargin = Ui.dp(ctx, 4);
+            rLp.bottomMargin = Ui.dp(ctx, 6);
             soundList.addView(row, rLp);
+            return valTv;
         }
 
         private View makeFramelessCircleBtn(Context ctx, int glyph, int sizeU, int iconU,
@@ -886,6 +1168,11 @@ public final class NowPlayingOverlay {
         public boolean dispatchKeyEvent(KeyEvent event) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 int code = event.getKeyCode();
+                // Focus safety guard: NEVER allow dead/frozen focus inside the player!
+                if (findFocus() == null && code != KeyEvent.KEYCODE_BACK) {
+                    playBtn.requestFocus();
+                    return true;
+                }
                 if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
                     AirAudioService.seekByMs(10_000L);
                     return true;
@@ -911,6 +1198,7 @@ public final class NowPlayingOverlay {
                         prefs.setTrackLyricOffsetMs(lastLyricsKey, 0);
                         lyricsView.setTrackOffsetMs(0, true);
                         Ui.playClick(this, prefs);
+                        if (soundPanelBuilt) refreshSoundValuesInPlace();
                         return true;
                     }
                 }
@@ -944,6 +1232,7 @@ public final class NowPlayingOverlay {
 
         private void bindState(MediaControlHub.TrackState st) {
             refreshTransportAccents();
+            if (wavePanelBuilt) refreshWaveChipsInPlace();
             if (st == null || !st.active) {
                 sourceLabel.setText(I18n.t("Музыка", "Music"));
                 titleView.setText(I18n.t("Ничего не играет", "Nothing playing"));
@@ -1004,6 +1293,7 @@ public final class NowPlayingOverlay {
                     currentLyrics = LyricsService.LyricsData.NONE;
                     lyricsLoading = true;
                     lyricsView.setLoading(true);
+                    if (soundPanelBuilt) refreshSoundValuesInPlace();
                     final String reqKey = key;
                     LyricsService.fetchAsync(prefs, realTitle, realArtist,
                             AirAudioService.getDurationMs(), trackId,
@@ -1023,8 +1313,11 @@ public final class NowPlayingOverlay {
         }
 
         private void updateProgressAndLyrics() {
-            String pat = prefs.isClock24h() ? "HH:mm" : "h:mm a";
-            cornerClock.setText(new SimpleDateFormat(pat, I18n.locale()).format(new Date()));
+            long curMinute = System.currentTimeMillis() / 60_000L;
+            if (curMinute != lastClockMinute) {
+                lastClockMinute = curMinute;
+                cornerClock.setText(clockFmt.format(new Date()));
+            }
 
             long pos = AirAudioService.getPositionMs();
             long dur = AirAudioService.getDurationMs();
@@ -1083,35 +1376,6 @@ public final class NowPlayingOverlay {
             return sld;
         }
 
-        private static String nextIn(String cur, String[] list) {
-            for (int i = 0; i < list.length; i++) {
-                if (list[i].equals(cur)) return list[(i + 1) % list.length];
-            }
-            return list[0];
-        }
-
-        private static String waveMoodLabel(String m) {
-            if ("active".equals(m)) return I18n.t("Бодрое", "Energetic");
-            if ("fun".equals(m)) return I18n.t("Весёлое", "Upbeat");
-            if ("calm".equals(m)) return I18n.t("Спокойное", "Calm");
-            if ("sad".equals(m)) return I18n.t("Грустное", "Sad");
-            return I18n.t("Любое", "Any");
-        }
-
-        private static String waveDivLabel(String d) {
-            if ("favorite".equals(d)) return I18n.t("Любимое", "Favorites");
-            if ("discover".equals(d)) return I18n.t("Незнакомое", "Discovery");
-            if ("popular".equals(d)) return I18n.t("Популярное", "Popular");
-            return I18n.t("Обычный", "Balanced");
-        }
-
-        private static String waveLangLabel(String l) {
-            if ("russian".equals(l)) return I18n.t("Русский", "Russian");
-            if ("not-russian".equals(l)) return I18n.t("Иностранный", "Foreign");
-            if ("without-words".equals(l)) return I18n.t("Без слов", "Instrumental");
-            return I18n.t("Любой", "Any");
-        }
-
         private static String formatMs(long ms) {
             long sec = Math.max(0L, ms / 1000L);
             return String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L);
@@ -1119,8 +1383,7 @@ public final class NowPlayingOverlay {
     }
 
     /**
-     * Genuine softly blurred album artwork backdrop under a calm deep graphite cinema veil.
-     * Zero AI blobs, 9 KB blurred bitmap, 0% CPU after smooth 480ms crossfade.
+     * Real-photo StackBlur album backdrop under a calm deep graphite cinema veil (9 KB, 0% idle CPU).
      */
     private static final class BlurredArtBackdropView extends View {
         private Bitmap sourceRef;
@@ -1169,7 +1432,6 @@ public final class NowPlayingOverlay {
             }
             bmpPaint.setAlpha(255);
 
-            // Deep graphite cinema readability veil (keeps typography razor-legible on any bright album cover)
             if (lastH != h) {
                 lastH = h;
                 veilPaint.setShader(new LinearGradient(0, 0, 0, h,
@@ -1179,7 +1441,7 @@ public final class NowPlayingOverlay {
             c.drawRect(0, 0, w, h, veilPaint);
 
             if (t < 1f) {
-                postInvalidateOnAnimation();
+                postInvalidateDelayed(32L);
             } else if (prevBlur != null) {
                 prevBlur = null;
             }
@@ -1198,8 +1460,7 @@ public final class NowPlayingOverlay {
     }
 
     /**
-     * Pure studio cover artwork container + muted looping Yandex Music animated video canvas.
-     * No AI diagonal sheen, no neon glow aura — just real material, crisp hairline, natural elevation.
+     * Pure studio cover artwork + muted looping Yandex Music animated video canvas (off-thread MP release).
      */
     private static final class CoverMediaStage extends FrameLayout implements TextureView.SurfaceTextureListener {
         private final LargeCoverView coverView;
@@ -1304,7 +1565,7 @@ public final class NowPlayingOverlay {
                 });
                 mp.setOnPreparedListener(p -> {
                     if (p != videoPlayer || !targetUri.equals(currentVideoUri)) {
-                        try { p.release(); } catch (Throwable ignored) {}
+                        UI_IO.execute(() -> { try { p.release(); } catch (Throwable ignored) {} });
                         return;
                     }
                     videoPrepared = true;
@@ -1335,12 +1596,14 @@ public final class NowPlayingOverlay {
         private void stopVideoPlayer() {
             videoPrepared = false;
             videoView.animate().cancel();
-            MediaPlayer mp = videoPlayer;
+            final MediaPlayer mp = videoPlayer;
             videoPlayer = null;
             if (mp != null) {
                 try { mp.setSurface(null); } catch (Throwable ignored) {}
-                try { mp.reset(); } catch (Throwable ignored) {}
-                try { mp.release(); } catch (Throwable ignored) {}
+                UI_IO.execute(() -> {
+                    try { mp.reset(); } catch (Throwable ignored) {}
+                    try { mp.release(); } catch (Throwable ignored) {}
+                });
             }
         }
 
@@ -1422,16 +1685,15 @@ public final class NowPlayingOverlay {
 
     /**
      * Genuine 5-band Equalizer Frequency Response Curve chart (60 Hz - 14 kHz).
-     * Clean studio instrumentation on a quiet hairline grid — real data, zero fake noise.
      */
     private static final class EqCurveView extends View {
         private static final float[][] CURVES = {
-                {0f, 0f, 0f, 0f, 0f},               // Flat
-                {0.82f, 0.56f, 0.10f, 0.18f, 0.28f},// Bass
-                {-0.28f, 0.20f, 0.72f, 0.58f, 0.22f},// Vocal
-                {-0.62f, -0.22f, 0.42f, 0.26f, -0.20f},// Night
-                {0.72f, 0.40f, -0.14f, 0.42f, 0.68f},// Club
-                {0.56f, 0.20f, -0.20f, 0.44f, 0.66f} // Rock
+                {0f, 0f, 0f, 0f, 0f},
+                {0.82f, 0.56f, 0.10f, 0.18f, 0.28f},
+                {-0.28f, 0.20f, 0.72f, 0.58f, 0.22f},
+                {-0.62f, -0.22f, 0.42f, 0.26f, -0.20f},
+                {0.72f, 0.40f, -0.14f, 0.42f, 0.68f},
+                {0.56f, 0.20f, -0.20f, 0.44f, 0.66f}
         };
         private static final String[] LABELS = {"60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц"};
 
@@ -1451,15 +1713,12 @@ public final class NowPlayingOverlay {
             gridPaint.setStyle(Paint.Style.STROKE);
             gridPaint.setColor(0x16FFFFFF);
             gridPaint.setStrokeWidth(Math.max(1f, Ui.dpf(ctx, 0.8f)));
-
             linePaint.setStyle(Paint.Style.STROKE);
             linePaint.setColor(Ui.COLOR_YM_YELLOW);
             linePaint.setStrokeWidth(Ui.dpf(ctx, 2.0f));
             linePaint.setStrokeCap(Paint.Cap.ROUND);
-
             dotPaint.setStyle(Paint.Style.FILL);
             dotPaint.setColor(Ui.COLOR_YM_YELLOW);
-
             lblPaint.setTypeface(Ui.FONT_REGULAR);
             lblPaint.setTextSize(Ui.dpf(ctx, 10f));
             lblPaint.setColor(TEXT_MUTED);
@@ -1488,7 +1747,6 @@ public final class NowPlayingOverlay {
             float ampY = (h - padT - padB) * 0.42f;
             float spanX = w - padL - padR;
 
-            // Quiet 0 dB center hairline
             c.drawLine(padL, midY, w - padR, midY, gridPaint);
 
             float[] curve = CURVES[preset];
@@ -1517,15 +1775,14 @@ public final class NowPlayingOverlay {
     }
 
     /**
-     * Studio-precision 60 FPS editorial karaoke lyrics canvas (Zero-Slop Typography):
-     * - Official Yandex Music LRC + Enhanced LRC (<mm:ss.xx>) + duration-verified LRCLIB
-     * - Direct audio-clock lock with Android TV latency compensation + per-track & global sync
-     * - Calm editorial ambient clock fallback (no pulsing green rings!)
+     * Low-GC 30 FPS editorial karaoke lyrics canvas (Official Yandex LRC + ELRC + LRCLIB).
      */
     private static final class SyncedLyricsView extends View {
         private static final long AUDIO_PIPELINE_LEAD_MS = 80L;
 
         private final Prefs prefs;
+        private final SimpleDateFormat ambClockFmt;
+        private final SimpleDateFormat ambDateFmt;
         private final TextPaint activePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint activeBasePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint dimPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1543,6 +1800,10 @@ public final class NowPlayingOverlay {
         private final List<Float> lineTops = new ArrayList<>();
         private int lastLayoutW = -1;
 
+        private LinearGradient cachedGrad;
+        private float cachedGradStart = -1f;
+        private int cachedGradAlpha = -1;
+
         private int activeIdx = 0;
         private float scrollY = 0f;
         private float targetScrollY = 0f;
@@ -1554,10 +1815,15 @@ public final class NowPlayingOverlay {
         private boolean playing;
         private boolean loading;
         private String ambientSubtitle = "";
+        private long lastAmbMin = -1L;
+        private String cachedAmbTime = "";
+        private String cachedAmbDate = "";
 
         SyncedLyricsView(Context ctx, Prefs prefs) {
             super(ctx);
             this.prefs = prefs;
+            this.ambClockFmt = new SimpleDateFormat(prefs.isClock24h() ? "HH:mm" : "h:mm a", I18n.locale());
+            this.ambDateFmt = new SimpleDateFormat("EEEE, d MMMM", I18n.locale());
             setWillNotDraw(false);
 
             float activeSize = Ui.dpf(ctx, 23f);
@@ -1602,7 +1868,7 @@ public final class NowPlayingOverlay {
             if (isPlaying) {
                 anchorPosMs = AirAudioService.getPositionMs();
                 anchorUptimeMs = SystemClock.uptimeMillis();
-                postInvalidateOnAnimation();
+                postInvalidateDelayed(32L);
             }
         }
 
@@ -1655,7 +1921,7 @@ public final class NowPlayingOverlay {
                 this.activeIdx = Math.max(0, idx);
                 recomputeTargetScroll();
             }
-            postInvalidateOnAnimation();
+            invalidate();
         }
 
         void updatePlaybackPosition(long posMs, long durMs) {
@@ -1789,8 +2055,8 @@ public final class NowPlayingOverlay {
 
             boolean animating = false;
             float diff = targetScrollY - scrollY;
-            if (Math.abs(diff) > 0.6f) {
-                scrollY += diff * 0.22f;
+            if (Math.abs(diff) > 0.8f) {
+                scrollY += diff * 0.25f;
                 animating = true;
             } else {
                 scrollY = targetScrollY;
@@ -1844,11 +2110,16 @@ public final class NowPlayingOverlay {
                             } else {
                                 float gStart = Math.max(0f, subLit - feather);
                                 float gEnd = Math.max(gStart + 1f, subLit + feather * 0.5f);
+                                if (cachedGrad == null || Math.abs(gStart - cachedGradStart) >= 2f || litAlpha != cachedGradAlpha) {
+                                    cachedGradStart = gStart;
+                                    cachedGradAlpha = litAlpha;
+                                    cachedGrad = new LinearGradient(
+                                            gStart, 0, gEnd, 0,
+                                            (litAlpha << 24) | 0xFFFFFF, 0x00FFFFFF,
+                                            Shader.TileMode.CLAMP);
+                                }
                                 activePaint.setAlpha(255);
-                                activePaint.setShader(new LinearGradient(
-                                        gStart, 0, gEnd, 0,
-                                        (litAlpha << 24) | 0xFFFFFF, 0x00FFFFFF,
-                                        Shader.TileMode.CLAMP));
+                                activePaint.setShader(cachedGrad);
                             }
                             layout.draw(c);
                             activePaint.setShader(null);
@@ -1898,7 +2169,6 @@ public final class NowPlayingOverlay {
                 }
             }
 
-            // Quiet muted source credit (zero neon dots)
             badgePaint.setColor(0x52FFFFFF);
             int totalUserOff = trackOffsetMs + prefs.getLyricGlobalOffsetMs();
             String offTag = (data.synced && totalUserOff != 0)
@@ -1920,22 +2190,24 @@ public final class NowPlayingOverlay {
             }
 
             if (animating || (playing && data.synced)) {
-                postInvalidateOnAnimation();
+                postInvalidateDelayed(32L);
             }
         }
 
         private void drawEditorialAmbientClock(Canvas c, int w, int h) {
+            long min = System.currentTimeMillis() / 60_000L;
+            if (min != lastAmbMin) {
+                lastAmbMin = min;
+                Date d = new Date();
+                cachedAmbTime = ambClockFmt.format(d);
+                String ds = ambDateFmt.format(d);
+                cachedAmbDate = ds.isEmpty() ? "" : (ds.substring(0, 1).toUpperCase(I18n.locale()) + ds.substring(1));
+            }
             float cx = w * 0.5f;
             float cy = h * 0.48f;
-            String pat = prefs.isClock24h() ? "HH:mm" : "h:mm a";
-            String nowTime = new SimpleDateFormat(pat, I18n.locale()).format(new Date());
-            String dateStr = new SimpleDateFormat("EEEE, d MMMM", I18n.locale()).format(new Date());
-            if (!dateStr.isEmpty()) {
-                dateStr = dateStr.substring(0, 1).toUpperCase(I18n.locale()) + dateStr.substring(1);
-            }
-            c.drawText(nowTime, cx, cy + Ui.dpf(getContext(), 18), clockPaint);
+            c.drawText(cachedAmbTime, cx, cy + Ui.dpf(getContext(), 18), clockPaint);
             subPaint.setColor(TEXT_SEC);
-            c.drawText(dateStr, cx, cy + Ui.dpf(getContext(), 48), subPaint);
+            c.drawText(cachedAmbDate, cx, cy + Ui.dpf(getContext(), 48), subPaint);
             if (!ambientSubtitle.isEmpty()) {
                 subPaint.setColor(TEXT_MUTED);
                 c.drawText(ambientSubtitle, cx, cy + Ui.dpf(getContext(), 72), subPaint);

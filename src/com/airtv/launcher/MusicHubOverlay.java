@@ -77,6 +77,10 @@ public final class MusicHubOverlay {
         private String selMood;
         private String selDiv;
         private String selLang;
+        private boolean waveTunerBuilt;
+        private final java.util.List<Runnable> chipRefreshers = new java.util.ArrayList<>();
+        private View firstWaveChip;
+        private View primaryHeroBtn;
 
         private final MediaControlHub.Listener mediaListener = this::updateNowPlayingPill;
 
@@ -288,7 +292,10 @@ public final class MusicHubOverlay {
                             Ui.playClick(this, prefs);
                             boolean show = waveTunerDrawer.getVisibility() != View.VISIBLE;
                             waveTunerDrawer.setVisibility(show ? View.VISIBLE : View.GONE);
-                            if (show) rebuildWaveTuner(ctx);
+                            if (show) {
+                                ensureWaveTunerBuilt(ctx);
+                                if (firstWaveChip != null) firstWaveChip.post(firstWaveChip::requestFocus);
+                            }
                         });
                 LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 38));
@@ -384,12 +391,29 @@ public final class MusicHubOverlay {
             rsLp.bottomMargin = Ui.dp(ctx, 12);
             body.addView(radioScroll, rsLp);
 
+            primaryHeroBtn = primaryBtn;
             updateNowPlayingPill(MediaControlHub.get().getState());
             primaryBtn.post(primaryBtn::requestFocus);
         }
 
-        private void rebuildWaveTuner(Context ctx) {
+        @Override
+        public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && findFocus() == null && primaryHeroBtn != null) {
+                primaryHeroBtn.requestFocus();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        private void ensureWaveTunerBuilt(Context ctx) {
+            if (waveTunerBuilt) {
+                refreshAllChips();
+                return;
+            }
+            waveTunerBuilt = true;
             waveTunerDrawer.removeAllViews();
+            chipRefreshers.clear();
+            firstWaveChip = null;
 
             addWaveChipGroup(ctx, I18n.t("Настроение", "Mood"),
                     new String[]{"all", "active", "fun", "calm", "sad"},
@@ -397,9 +421,9 @@ public final class MusicHubOverlay {
                             I18n.t("Любое", "Any"), I18n.t("Бодрое", "Energetic"),
                             I18n.t("Весёлое", "Upbeat"), I18n.t("Спокойное", "Calm"),
                             I18n.t("Грустное", "Sad")
-                    }, selMood, v -> {
+                    }, () -> selMood, v -> {
                         selMood = v;
-                        rebuildWaveTuner(ctx);
+                        refreshAllChips();
                     });
 
             addWaveChipGroup(ctx, I18n.t("Характер", "Character"),
@@ -407,9 +431,9 @@ public final class MusicHubOverlay {
                     new String[]{
                             I18n.t("Обычный", "Balanced"), I18n.t("Любимое", "Favorites"),
                             I18n.t("Незнакомое", "Discovery"), I18n.t("Популярное", "Popular")
-                    }, selDiv, v -> {
+                    }, () -> selDiv, v -> {
                         selDiv = v;
-                        rebuildWaveTuner(ctx);
+                        refreshAllChips();
                     });
 
             addWaveChipGroup(ctx, I18n.t("Язык", "Language"),
@@ -417,9 +441,9 @@ public final class MusicHubOverlay {
                     new String[]{
                             I18n.t("Любой", "Any"), I18n.t("Русский", "Russian"),
                             I18n.t("Иностранный", "Foreign"), I18n.t("Без слов", "Instrumental")
-                    }, selLang, v -> {
+                    }, () -> selLang, v -> {
                         selLang = v;
-                        rebuildWaveTuner(ctx);
+                        refreshAllChips();
                     });
 
             LinearLayout actions = new LinearLayout(ctx);
@@ -446,18 +470,25 @@ public final class MusicHubOverlay {
                 selMood = "all";
                 selDiv = "default";
                 selLang = "any";
-                rebuildWaveTuner(ctx);
+                refreshAllChips();
             });
             LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 36));
             rLp.leftMargin = Ui.dp(ctx, 10);
             actions.addView(resetBtn, rLp);
+
+            refreshAllChips();
         }
 
+        private void refreshAllChips() {
+            for (Runnable r : chipRefreshers) r.run();
+        }
+
+        private interface StrSupplier { String get(); }
         private interface StrConsumer { void accept(String val); }
 
         private void addWaveChipGroup(Context ctx, String label, String[] keys, String[] titles,
-                                      String selected, StrConsumer onPick) {
+                                      StrSupplier getter, StrConsumer onPick) {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -475,7 +506,6 @@ public final class MusicHubOverlay {
 
             for (int i = 0; i < keys.length; i++) {
                 final String k = keys[i];
-                boolean active = k.equals(selected);
                 TextView chip = new TextView(ctx);
                 chip.setTypeface(Ui.FONT_MEDIUM);
                 Ui.setTextSizeU(chip, 12.2f);
@@ -484,10 +514,18 @@ public final class MusicHubOverlay {
                 chip.setFocusableInTouchMode(true);
                 chip.setClickable(true);
                 chip.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 6), Ui.dp(ctx, 12), Ui.dp(ctx, 6));
-                chip.setBackground(makeChipBg(ctx, active));
-                chip.setTextColor(active ? INK_DARK : TEXT_PRI);
+
+                Runnable styleFn = () -> {
+                    boolean active = k.equals(getter.get());
+                    boolean focused = chip.isFocused();
+                    chip.setBackground(makeChipBg(ctx, active));
+                    chip.setTextColor((focused || active) ? INK_DARK : TEXT_PRI);
+                };
+                chipRefreshers.add(styleFn);
+
                 chip.setOnFocusChangeListener((v, f) -> {
                     if (f) Ui.playClick(v, prefs);
+                    boolean active = k.equals(getter.get());
                     chip.setTextColor((f || active) ? INK_DARK : TEXT_PRI);
                 });
                 chip.setOnClickListener(v -> {
@@ -498,6 +536,7 @@ public final class MusicHubOverlay {
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 if (i > 0) cLp.leftMargin = Ui.dp(ctx, 8);
                 row.addView(chip, cLp);
+                if (firstWaveChip == null) firstWaveChip = chip;
             }
         }
 
