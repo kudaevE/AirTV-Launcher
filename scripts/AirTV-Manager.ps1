@@ -176,7 +176,7 @@ function Do-Status($Adb, $Target) {
 
 Clear-Host
 Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host "   AirTV Launcher 4.1 — Менеджер установки    " -ForegroundColor Cyan
+Write-Host "   AirTV Launcher 5.0 — Менеджер установки    " -ForegroundColor Cyan
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  [1] Установить AirTV Launcher (с бэкапом)"

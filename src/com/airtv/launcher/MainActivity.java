@@ -140,6 +140,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         prefs = new Prefs(this);
         I18n.apply(prefs);
         Ui.applyAccent(prefs);
+        SoundEngine.get().ensureLoaded(this, prefs.getSfxProfile());
         reloadKeyBindings();
         appRepo = new AppRepository(this);
         weatherService = new WeatherService(prefs);
@@ -1034,6 +1035,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         idleHandler.removeCallbacks(enterIdleRunnable);
         backdropView.stopAnimation();
         WebConfigOverlay.stopIfRunning();
+        SoundEngine.get().release();
         unregisterReceivers();
         appRepo.shutdown();
         weatherService.shutdown();
@@ -1159,6 +1161,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
                 }
                 if (overlayHost.getVisibility() == View.VISIBLE) {
                     if (!prefs.isSetupDone()) prefs.setSetupDone(true);
+                    Ui.playBack(rootFrame, prefs);
                     dismissOverlay();
                     return true;
                 }
@@ -1204,6 +1207,8 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             runWithPinCheck(this, focus, () -> showOverlay(SettingsOverlay.build(this, this), focus));
         } else if ("music_overlay".equals(mappedAction)) {
             musicModule.openOverlay(this, this, getCurrentFocus());
+        } else if ("now_playing".equals(mappedAction)) {
+            musicModule.openFullScreen(this, this, getCurrentFocus());
         } else if ("yandex_wave".equals(mappedAction)) {
             if (prefs.hasYandexToken()) {
                 AirAudioService.playYandexWave(this);

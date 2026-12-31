@@ -102,8 +102,20 @@ public final class SettingsOverlay {
         addToggleRow(ctx, list, true,
                 I18n.t("Подсветка в цвет карточки", "Reactive focus aura"),
                 prefs.isReactiveGlow(), () -> {
-                    prefs.setReactiveGlow(!prefs.isReactiveGlow());
+                    boolean next = !prefs.isReactiveGlow();
+                    prefs.setReactiveGlow(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.applyThemeBackground();
+                    host.showOverlay(build(ctx, host), null);
+                });
+
+        addToggleRow(ctx, list, true,
+                I18n.t("Блик и ореол карточек (Apple TV)", "Card glass sheen & aura"),
+                prefs.isCardSheen(), () -> {
+                    boolean next = !prefs.isCardSheen();
+                    prefs.setCardSheen(next);
+                    Ui.playToggle(panel, prefs, next);
+                    host.rebuildAppSections(null);
                     host.showOverlay(build(ctx, host), null);
                 });
 
@@ -172,10 +184,13 @@ public final class SettingsOverlay {
                     host.showOverlay(build(ctx, host), null);
                 });
 
-        addToggleRow(ctx, list, true,
-                I18n.t("Звук навигации", "Navigation click sound"),
-                prefs.isClickSounds(), () -> {
-                    prefs.setClickSounds(!prefs.isClickSounds());
+        addValueRow(ctx, list, true,
+                I18n.t("Звуки интерфейса (SFX)", "Interface sounds (SFX)"),
+                SoundEngine.profileName(prefs.getSfxProfile()), () -> {
+                    int next = (prefs.getSfxProfile() + 1) % SoundEngine.PROFILE_COUNT;
+                    prefs.setSfxProfile(next);
+                    SoundEngine.get().ensureLoaded(ctx, next);
+                    Ui.playConfirm(panel, prefs);
                     host.showOverlay(build(ctx, host), null);
                 });
 
@@ -836,6 +851,10 @@ public final class SettingsOverlay {
                 "yandex_music".equals(finalCur) ? "✓" : "", () -> commit.accept("yandex_music"));
 
         addValueRow(ctx, list, true,
+                I18n.t("Экран «Сейчас играет» (Текст песни)", "Full-screen Now Playing (Lyrics)"),
+                "now_playing".equals(finalCur) ? "✓" : "", () -> commit.accept("now_playing"));
+
+        addValueRow(ctx, list, true,
                 I18n.t("Музыка: Пауза / Плей", "Music: Play / Pause"),
                 "media_play_pause".equals(finalCur) ? "✓" : "", () -> commit.accept("media_play_pause"));
 
@@ -876,6 +895,7 @@ public final class SettingsOverlay {
         if ("settings".equals(action)) return I18n.t("Настройки AirTV", "Settings");
         if ("yandex_wave".equals(action)) return I18n.t("Моя волна (Яндекс)", "My Wave (Yandex)");
         if ("yandex_music".equals(action)) return I18n.t("AirTV Музыка", "AirTV Music");
+        if ("now_playing".equals(action)) return I18n.t("Плеер + текст песни", "Full-screen lyrics");
         if ("media_play_pause".equals(action)) return I18n.t("Музыка: Пауза / Плей", "Play / Pause");
         if ("media_next".equals(action)) return I18n.t("Следующий трек", "Next track");
         if ("media_prev".equals(action)) return I18n.t("Предыдущий трек", "Prev track");

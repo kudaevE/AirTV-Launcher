@@ -2,9 +2,13 @@ package com.airtv.launcher;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -34,6 +38,7 @@ public final class YandexMusicApi {
 
     private static final String API_BASE = "https://api.music.yandex.net";
     private static final String SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA";
+    private static final String LYRICS_HMAC_KEY = "p93jhgh689SBReK6ghtw62";
     private static final String CLIENT_HEADER = "YandexMusicAndroid/24023231";
     private static final String USER_AGENT = "Yandex-Music-API";
 
@@ -57,14 +62,17 @@ public final class YandexMusicApi {
         public final String title;
         public final String artist;
         public final String coverUri;
+        public final String videoUri;
         public final long durationMs;
 
-        public TrackItem(String id, String albumId, String title, String artist, String coverUri, long durationMs) {
+        public TrackItem(String id, String albumId, String title, String artist,
+                         String coverUri, String videoUri, long durationMs) {
             this.id = id != null ? id : "";
             this.albumId = albumId != null ? albumId : "";
             this.title = title != null ? title : "";
             this.artist = artist != null ? artist : "";
             this.coverUri = coverUri != null ? coverUri : "";
+            this.videoUri = videoUri != null ? videoUri : "";
             this.durationMs = durationMs;
         }
 
@@ -437,20 +445,81 @@ public final class YandexMusicApi {
         }
     }
 
+    /**
+     * Fetches official time-synced LRC lyrics from Yandex Music (/tracks/{id}/lyrics?format=LRC)
+     * signed with HMAC-SHA256 + downloads the UTF-8 LRC file from Yandex CDN.
+     */
+    public static String fetchTrackSyncedLrc(String token, String trackId) {
+        if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return "";
+        try {
+            long ts = System.currentTimeMillis() / 1000L;
+            String msg = trackId + ts;
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(LYRICS_HMAC_KEY.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String sign = Base64.encodeToString(mac.doFinal(msg.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+
+            String path = "/tracks/" + trackId + "/lyrics?format=LRC&timeStamp=" + ts
+                    + "&sign=" + URLEncoder.encode(sign, "UTF-8");
+            JSONObject root = apiGet(token, path);
+            if (root == null) return "";
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return "";
+            String dlUrl = res.optString("downloadUrl", "").trim();
+            if (dlUrl.isEmpty()) return "";
+            String lrc = httpPlainGet(dlUrl);
+            return lrc != null ? lrc.trim() : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String fetchTrackPlainLyrics(String token, String trackId) {
+        if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return "";
+        try {
+            JSONObject root = apiGet(token, "/tracks/" + trackId + "/supplement");
+            if (root == null) return "";
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return "";
+            JSONObject lyr = res.optJSONObject("lyrics");
+            if (lyr == null) return "";
+            return lyr.optString("fullLyrics", "").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String httpPlainGet(String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(7000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                return readAll(conn.getInputStream());
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
     public static Bitmap downloadCoverBitmap(String coverUri, int sizePx) {
         if (coverUri == null || coverUri.isEmpty()) return null;
         HttpURLConnection conn = null;
         try {
             String url = coverUri.startsWith("http") ? coverUri : ("https://" + coverUri);
-            url = url.replace("%%", "200x200");
+            String targetDim = sizePx >= 360 ? "400x400" : "200x200";
+            url = url.replace("%%", targetDim);
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(5000);
-            conn.setReadTimeout(6000);
+            conn.setReadTimeout(7000);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             if (conn.getResponseCode() != 200) return null;
             try (InputStream is = conn.getInputStream()) {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 Bitmap bmp = BitmapFactory.decodeStream(is, null, opts);
                 if (bmp == null) return null;
                 if (bmp.getWidth() > sizePx || bmp.getHeight() > sizePx) {
@@ -500,8 +569,12 @@ public final class YandexMusicApi {
 
         String cover = o.optString("coverUri", "");
         if (cover.isEmpty()) cover = o.optString("ogImage", "");
+        String videoUri = o.optString("backgroundVideoUri", "").trim();
+        if (!videoUri.isEmpty() && !videoUri.startsWith("http")) {
+            videoUri = "https://" + videoUri;
+        }
         long dur = o.optLong("durationMs", 0L);
-        return new TrackItem(id, albumId, title, artists.toString(), cover, dur);
+        return new TrackItem(id, albumId, title, artists.toString(), cover, videoUri, dur);
     }
 
     private static JSONObject apiGet(String token, String path) {

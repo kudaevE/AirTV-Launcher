@@ -44,17 +44,18 @@ public final class MediaControlHub {
         public final boolean canLike;
         public final boolean liked;
         public final String sourceName;
+        public final String videoUri;
 
         public static final TrackState EMPTY = new TrackState(false, false, "", "", "", null);
 
         public TrackState(boolean active, boolean playing, String title, String artist,
                           String packageName, Bitmap artwork) {
-            this(active, playing, title, artist, packageName, artwork, false, false, false, "");
+            this(active, playing, title, artist, packageName, artwork, false, false, false, "", "");
         }
 
         public TrackState(boolean active, boolean playing, String title, String artist,
                           String packageName, Bitmap artwork,
-                          boolean internal, boolean canLike, boolean liked, String sourceName) {
+                          boolean internal, boolean canLike, boolean liked, String sourceName, String videoUri) {
             this.active = active;
             this.playing = playing;
             this.title = title != null ? title : "";
@@ -65,6 +66,7 @@ public final class MediaControlHub {
             this.canLike = canLike;
             this.liked = liked;
             this.sourceName = sourceName != null ? sourceName : "";
+            this.videoUri = videoUri != null ? videoUri : "";
         }
     }
 
@@ -168,7 +170,8 @@ public final class MediaControlHub {
         if (currentState.artwork != null) {
             currentState = new TrackState(currentState.active, currentState.playing,
                     currentState.title, currentState.artist, currentState.packageName, null,
-                    currentState.internal, currentState.canLike, currentState.liked, currentState.sourceName);
+                    currentState.internal, currentState.canLike, currentState.liked,
+                    currentState.sourceName, currentState.videoUri);
         }
     }
 

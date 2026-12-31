@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v4.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v4.1.0" />
+    <img src="https://img.shields.io/badge/Download-v5.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-249%20KB-14161B?style=for-the-badge" alt="APK Size 249 KB" />
+  <img src="https://img.shields.io/badge/APK-277%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,10 +51,10 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter on 1–1.5 GB TVs due to ad carousels and endless recommendation feeds. **AirTV** is compiled directly against the bare Android SDK (`aapt2 → javac → d8`) with zero third-party dependencies and drops to `0% CPU` the instant you start watching a movie or playing a game.
 
-| Metric | AirTV Launcher 4.1 | Stock Android TV / Google TV |
+| Metric | AirTV Launcher 5.0 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~249 KB** *(Manrope font, Yandex Music, TV Radio, QR & Wi-Fi APK sideload)* | 60 – 150+ MB |
-| **RAM Footprint** | **~27–40 MB PSS** *(Java Heap ~2.8 MB)* | 80 – 250+ MB |
+| **APK Size** | **~277 KB** *(Manrope, Yandex Music + Karaoke + EQ + Canvas, SFX, QR & Wi-Fi APK)* | 60 – 150+ MB |
+| **RAM Footprint** | **~27–50 MB PSS** *(Java Heap ~3–4 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |
 | **Compatibility** | **Android TV / Google TV / AOSP 8.0 – 15+** *(API 26–35+)* | Locked to vendor firmware |
@@ -66,6 +66,16 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
 > All screenshots captured live on a real **Xiaomi Mi TV** running Android 11.
 
 <table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/now-playing-lyrics.png" alt="Full-Screen Now Playing with word-by-word karaoke lyrics and spectrum equalizer" />
+      <br><sub><b>Full-Screen Stage, Word-Synced Karaoke & Equalizer</b> — 400×400 HD covers / animated Canvas video, 28-bar spectrum, 5-band hardware EQ & feathered LRC sync</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/now-playing-ambient.png" alt="Full-Screen Ambient Clock Mode" />
+      <br><sub><b>Ambient Clock Mode</b> — breathing concentric rings for live radio & instrumental tracks with scrubber & <code>♥</code></sub>
+    </td>
+  </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/screenshots/home-music.png" alt="Background music mini-player on Home screen" />
@@ -127,6 +137,9 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
     <td width="50%" valign="top">
       <h3>Design, Themes & Personalization</h3>
       <ul>
+        <li><b>Full-Screen Now Playing Stage + Word-Synced Karaoke + 5-Band EQ + Video Canvas</b> — Apple Music tvOS-inspired cover-art color mesh, crisp <code>400×400 ARGB_8888</code> studio-bevel artwork with looping <b>Yandex Music animated video covers (Canvas)</b>, real <b>5-band hardware Equalizer</b> (6 presets: <i>Flat / Bass / Vocal / Night / Club / Rock</i>), <b>28-bar cinema spectrum analyzer</b> with peak-hold caps, and 60 FPS feathered word-by-word karaoke lyrics (<b>Yandex LRC</b> + <b>LRCLIB</b>) + ambient clock fallback.</li>
+        <li><b>Procedural Tactile SFX Engine (PS5 / Cinema & Soft tvOS)</b> — 6 synthesized micro-sounds (move, confirm, back, toggle on/off, like <code>♥</code>) generated in memory (<b>0 KB audio files in APK</b>, <code>0% CPU</code> when idle).</li>
+        <li><b>Apple TV Glass Sheen & Colored Card Halo</b> — subtle diagonal specular sweep and accent rim glow on focused cards.</li>
         <li><b>Native Yandex Music + HTTPS TV Radio (0% WebView)</b> — true background playback on Home & OLED Clock via Android <code>MediaPlayer</code>: <b>My Wave</b>, <b>Liked tracks</b>, playlists, search, <code>♥</code> likes, plus 8 verified HTTPS MP3 radio stations (+ custom URLs).</li>
         <li><b>Phone Wi-Fi APK Sideloader (QR)</b> — stream any <code>.apk</code> up to 250 MB from your phone with a 16 KB buffer (zero OOM on 1 GB TVs) straight into Android's package installer — replaces <i>Send Files to TV</i>.</li>
         <li><b>Phone Wi-Fi Configurator (QR)</b> — random 4-digit session token; runs <i>only</i> while the QR sheet is open (<code>0% CPU</code> and port closed on dismiss).</li>
@@ -174,7 +187,7 @@ Open via **`⚙ Settings → Themes & atmosphere`** or by **long-pressing `OK` d
 
 ### Option 1 — From PC / Mac / Linux (Recommended)
 
-1. Download **`AirTV-Launcher-4.1.0.zip`** from [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) and extract it.
+1. Download **`AirTV-Launcher-5.0.0.zip`** from [**Releases**](https://github.com/kudaevE/AirTV-Launcher/releases/latest) and extract it.
 2. Enable Network/USB Debugging on your TV:  
    *Settings → Device Preferences → About → click Build 7 times → Developer Options → USB / Network Debugging*.
 3. Run the setup manager *(auto-downloads official Google `adb` if missing)*:

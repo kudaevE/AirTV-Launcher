@@ -14,6 +14,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -63,6 +64,7 @@ public final class AirAudioService extends Service {
     private AudioFocusRequest focusRequest;
     private MediaSession mediaSession;
     private MediaPlayer player;
+    private Equalizer equalizer;
 
     private int mode = MODE_NONE;
     private String sourceLabel = "";
@@ -113,6 +115,59 @@ public final class AirAudioService extends Service {
         return s != null && s.mode != MODE_NONE;
     }
 
+    public static boolean isRadioMode() {
+        AirAudioService s = runningInstance;
+        return s != null && s.mode == MODE_RADIO;
+    }
+
+    public static String getCurrentTrackId() {
+        AirAudioService s = runningInstance;
+        return (s != null && s.currentTrack != null) ? s.currentTrack.id : "";
+    }
+
+    public static long getPositionMs() {
+        AirAudioService s = runningInstance;
+        if (s == null || s.mode == MODE_RADIO || s.isBuffering) return 0L;
+        MediaPlayer mp = s.player;
+        if (mp == null) return 0L;
+        try {
+            return Math.max(0L, mp.getCurrentPosition());
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    public static long getDurationMs() {
+        AirAudioService s = runningInstance;
+        if (s == null || s.mode == MODE_RADIO) return 0L;
+        if (s.currentTrack != null && s.currentTrack.durationMs > 0) {
+            return s.currentTrack.durationMs;
+        }
+        MediaPlayer mp = s.player;
+        if (mp == null || s.isBuffering) return 0L;
+        try {
+            int d = mp.getDuration();
+            return d > 0 ? d : 0L;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    public static void seekByMs(long deltaMs) {
+        AirAudioService s = runningInstance;
+        if (s == null || s.mode == MODE_RADIO) return;
+        s.main.post(() -> {
+            MediaPlayer mp = s.player;
+            if (mp == null || s.isBuffering) return;
+            try {
+                int dur = mp.getDuration();
+                if (dur <= 0) return;
+                int target = (int) Math.max(0L, Math.min(dur - 500L, mp.getCurrentPosition() + deltaMs));
+                mp.seekTo(target);
+            } catch (Exception ignored) {}
+        });
+    }
+
     public static void playYandexWave(Context ctx) {
         sendCmd(ctx, "wave", null, null, null, 0);
     }
@@ -153,6 +208,15 @@ public final class AirAudioService extends Service {
     public static void toggleLikeCurrent(Context ctx) {
         AirAudioService s = runningInstance;
         if (s != null) s.main.post(s::toggleLikeInternal);
+    }
+
+    public static void applyEqualizerPreset(Context ctx, int preset) {
+        int clamped = Math.abs(preset) % Prefs.EQ_COUNT;
+        if (ctx != null) new Prefs(ctx).setEqPreset(clamped);
+        AirAudioService s = runningInstance;
+        if (s != null) {
+            s.main.post(() -> s.applyEqLive(clamped));
+        }
     }
 
     public static void stopPlayback(Context ctx) {
@@ -450,7 +514,7 @@ public final class AirAudioService extends Service {
             });
 
             if (!tr.coverUri.isEmpty()) {
-                Bitmap bmp = YandexMusicApi.downloadCoverBitmap(tr.coverUri, 128);
+                Bitmap bmp = YandexMusicApi.downloadCoverBitmap(tr.coverUri, 400);
                 if (bmp != null && seq == playSeq.get()) {
                     main.post(() -> {
                         if (seq == playSeq.get()) {
@@ -502,6 +566,7 @@ public final class AirAudioService extends Service {
                 }
                 isBuffering = false;
                 isPlaying = true;
+                try { attachEqualizer(p.getAudioSessionId(), prefs.getEqPreset()); } catch (Throwable ignored) {}
                 try { p.start(); } catch (Exception ignored) {}
                 publishState(title, subtitle);
             });
@@ -682,9 +747,10 @@ public final class AirAudioService extends Service {
                 ? I18n.t("Буферизация...", "Buffering...")
                 : (artist != null ? artist : "");
 
+        String videoUri = currentTrack != null ? currentTrack.videoUri : "";
         MediaControlHub.TrackState st = new MediaControlHub.TrackState(
                 true, isPlaying || isBuffering, title, displayArtist,
-                getPackageName(), currentArt, true, canLike, liked, sourceLabel);
+                getPackageName(), currentArt, true, canLike, liked, sourceLabel, videoUri);
         MediaControlHub.get().setInternalState(st);
 
         updateMediaSession(title, displayArtist);
@@ -713,7 +779,80 @@ public final class AirAudioService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private static final int[][] EQ_CURVES_MB = {
+            {0, 0, 0, 0, 0},             // Flat (bypass)
+            {560, 380, 60, 110, 180},    // Bass Boost
+            {-180, 120, 440, 360, 140},  // Vocal
+            {-400, -140, 260, 160, -120},// Night
+            {480, 260, -80, 260, 440},   // Club
+            {360, 120, -120, 280, 420}   // Rock
+    };
+
+    private void applyEqLive(int preset) {
+        MediaPlayer mp = player;
+        if (mp == null) return;
+        try {
+            if (equalizer == null) {
+                attachEqualizer(mp.getAudioSessionId(), preset);
+            } else {
+                applyEqBands(equalizer, preset);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void attachEqualizer(int sessionId, int preset) {
+        releaseEqualizer();
+        if (sessionId <= 0) return;
+        try {
+            Equalizer eq = new Equalizer(0, sessionId);
+            applyEqBands(eq, preset);
+            equalizer = eq;
+        } catch (Throwable ignored) {
+            equalizer = null;
+        }
+    }
+
+    private void applyEqBands(Equalizer eq, int preset) {
+        if (eq == null) return;
+        int p = (preset < 0 || preset >= EQ_CURVES_MB.length) ? 0 : preset;
+        try {
+            short bands = eq.getNumberOfBands();
+            if (bands <= 0) return;
+            short[] range = eq.getBandLevelRange();
+            short minLv = (range != null && range.length >= 2) ? range[0] : -1500;
+            short maxLv = (range != null && range.length >= 2) ? range[1] : 1500;
+            if (p == Prefs.EQ_FLAT) {
+                for (short b = 0; b < bands; b++) {
+                    eq.setBandLevel(b, (short) 0);
+                }
+                eq.setEnabled(false);
+                return;
+            }
+            int[] curve = EQ_CURVES_MB[p];
+            eq.setEnabled(true);
+            for (short b = 0; b < bands; b++) {
+                float pos = bands > 1 ? ((float) b / (bands - 1)) * 4f : 2f;
+                int i0 = Math.max(0, Math.min(4, (int) Math.floor(pos)));
+                int i1 = Math.max(0, Math.min(4, i0 + 1));
+                float frac = pos - i0;
+                int mb = Math.round(curve[i0] + (curve[i1] - curve[i0]) * frac);
+                short clamped = (short) Math.max(minLv, Math.min(maxLv, mb));
+                eq.setBandLevel(b, clamped);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void releaseEqualizer() {
+        Equalizer eq = equalizer;
+        equalizer = null;
+        if (eq != null) {
+            try { eq.setEnabled(false); } catch (Throwable ignored) {}
+            try { eq.release(); } catch (Throwable ignored) {}
+        }
+    }
+
     private void releasePlayer() {
+        releaseEqualizer();
         MediaPlayer mp = player;
         player = null;
         if (mp != null) {

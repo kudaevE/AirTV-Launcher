@@ -3,10 +3,12 @@ package com.airtv.launcher;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -238,13 +240,8 @@ public final class MusicModule implements ModuleRegistry.TopModule {
         });
         Ui.GlyphView[] actGlyphHolder = new Ui.GlyphView[1];
         View actBtn = buildTransportBtnWithRef(ctx, Ui.GlyphView.ICON_OPEN_EXT, actGlyphHolder, () -> {
-            Ui.playClick(heroCard, host.getPrefs());
-            MediaControlHub.TrackState st = MediaControlHub.get().getState();
-            if (st.canLike) {
-                MediaControlHub.get().toggleLike(ctx);
-            } else {
-                openOverlay(ctx, host, heroPrimaryButton);
-            }
+            Ui.playConfirm(heroCard, host.getPrefs());
+            openFullScreen(ctx, host, heroPrimaryButton);
         });
         heroActionGlyph = actGlyphHolder[0];
         heroActionBtn = actBtn;
@@ -282,6 +279,10 @@ public final class MusicModule implements ModuleRegistry.TopModule {
 
     public void openOverlay(Context ctx, MainActivity host, View returnFocus) {
         host.showOverlay(buildMusicOverlay(ctx, host), returnFocus);
+    }
+
+    public void openFullScreen(Context ctx, MainActivity host, View returnFocus) {
+        host.showOverlay(NowPlayingOverlay.build(ctx, host), returnFocus);
     }
 
     private View buildMusicOverlay(Context ctx, MainActivity host) {
@@ -397,7 +398,10 @@ public final class MusicModule implements ModuleRegistry.TopModule {
                 Ui.GlyphView[] lHolder = new Ui.GlyphView[1];
                 View likeBtn = buildTransportBtnWithRef(ctx,
                         st.liked ? Ui.GlyphView.ICON_HEART_FILLED : Ui.GlyphView.ICON_HEART,
-                        lHolder, () -> MediaControlHub.get().toggleLike(ctx));
+                        lHolder, () -> {
+                            Ui.playLike(panel, host.getPrefs());
+                            MediaControlHub.get().toggleLike(ctx);
+                        });
                 overlayLikeGlyph = lHolder[0];
                 overlayLikeBtn = likeBtn;
                 if (st.liked) overlayLikeGlyph.setTint(0xFFF43F5E);
@@ -406,8 +410,17 @@ public final class MusicModule implements ModuleRegistry.TopModule {
                 controls.addView(likeBtn, lLp);
             }
 
+            View fullBtn = buildTransportBtn(ctx, Ui.GlyphView.ICON_OPEN_EXT, () -> {
+                Ui.playConfirm(panel, host.getPrefs());
+                openFullScreen(ctx, host, null);
+            });
+            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 48), btnH);
+            fLp.leftMargin = gap;
+            controls.addView(fullBtn, fLp);
+
             if (st.internal) {
                 View stopBtn = buildTransportBtn(ctx, Ui.GlyphView.ICON_STOP, () -> {
+                    Ui.playBack(panel, host.getPrefs());
                     AirAudioService.stopPlayback(ctx);
                     host.dismissOverlay();
                 });
@@ -429,6 +442,26 @@ public final class MusicModule implements ModuleRegistry.TopModule {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        if (st.active) {
+            addOverlayRow(ctx, list, false,
+                    I18n.t("Развернуть на весь экран (Текст · Видео · EQ)", "Full-screen stage (Lyrics · Video · EQ)"),
+                    "↗", () -> {
+                        Ui.playConfirm(panel, host.getPrefs());
+                        openFullScreen(ctx, host, null);
+                    });
+        }
+
+        // Live 5-band Hardware Equalizer switcher right in Music Hub
+        TextView[] eqValRef = new TextView[1];
+        addOverlayRowWithValueRef(ctx, list, st.active,
+                I18n.t("Эквалайзер (5 полос)", "Equalizer (5-band)"),
+                Prefs.eqPresetName(prefs.getEqPreset()), eqValRef, () -> {
+                    int next = (prefs.getEqPreset() + 1) % Prefs.EQ_COUNT;
+                    AirAudioService.applyEqualizerPreset(ctx, next);
+                    Ui.playToggle(panel, prefs, next != Prefs.EQ_FLAT);
+                    if (eqValRef[0] != null) eqValRef[0].setText(Prefs.eqPresetName(next));
+                });
 
         addSectionLabel(ctx, list, I18n.t("Яндекс Музыка (нативно в фоне)", "Yandex Music (native background)"));
         View firstListRow;
@@ -770,6 +803,11 @@ public final class MusicModule implements ModuleRegistry.TopModule {
 
     private View addOverlayRow(Context ctx, LinearLayout parent, boolean divider,
                                String title, String value, Runnable action) {
+        return addOverlayRowWithValueRef(ctx, parent, divider, title, value, null, action);
+    }
+
+    private View addOverlayRowWithValueRef(Context ctx, LinearLayout parent, boolean divider,
+                                           String title, String value, TextView[] outVal, Runnable action) {
         if (divider) Ui.addHairlineDivider(ctx, parent);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -800,6 +838,7 @@ public final class MusicModule implements ModuleRegistry.TopModule {
             v.setEllipsize(TextUtils.TruncateAt.END);
             v.setMaxWidth(Ui.dp(ctx, 165));
             v.setText(value);
+            if (outVal != null) outVal[0] = v;
             LinearLayout.LayoutParams vLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             vLp.leftMargin = Ui.dp(ctx, 8);
@@ -845,13 +884,9 @@ public final class MusicModule implements ModuleRegistry.TopModule {
                     heroPlayGlyph.setIcon(st.playing ? Ui.GlyphView.ICON_PAUSE : Ui.GlyphView.ICON_PLAY, tint);
                 }
                 if (heroActionGlyph != null) {
-                    int glyph = st.canLike
-                            ? (st.liked ? Ui.GlyphView.ICON_HEART_FILLED : Ui.GlyphView.ICON_HEART)
-                            : Ui.GlyphView.ICON_OPEN_EXT;
                     boolean focused = heroActionBtn != null && heroActionBtn.isFocused();
-                    int tint = focused ? Ui.COLOR_TEXT_ON_LIGHT
-                            : (st.canLike && st.liked ? 0xFFF43F5E : Ui.COLOR_TEXT_PRIMARY);
-                    heroActionGlyph.setIcon(glyph, tint);
+                    heroActionGlyph.setIcon(Ui.GlyphView.ICON_OPEN_EXT,
+                            focused ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_PRIMARY);
                 }
             }
             if (prevVis != nextVis) {
@@ -950,7 +985,7 @@ public final class MusicModule implements ModuleRegistry.TopModule {
      */
     private static final class CoverArtView extends View {
         private Bitmap artwork;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF dst = new RectF();
         private final Rect src = new Rect();
@@ -960,7 +995,7 @@ public final class MusicModule implements ModuleRegistry.TopModule {
             super(ctx);
             setWillNotDraw(false);
             strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setColor(0x22FFFFFF);
+            strokePaint.setColor(0x28FFFFFF);
             strokePaint.setStrokeWidth(Math.max(1f, Ui.dpf(ctx, 0.9f)));
         }
 
@@ -989,7 +1024,14 @@ public final class MusicModule implements ModuleRegistry.TopModule {
                 int ox = (bw - sq) / 2;
                 int oy = (bh - sq) / 2;
                 src.set(ox, oy, ox + sq, oy + sq);
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xFFFFFFFF);
                 c.drawBitmap(artwork, src, dst, paint);
+                paint.setShader(new LinearGradient(0, 0, w * 0.7f, h * 0.55f,
+                        0x24FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                c.drawRect(dst, paint);
+                paint.setShader(null);
             } else {
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xFF1A1D24);

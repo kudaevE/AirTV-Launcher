@@ -48,6 +48,8 @@ public final class Prefs {
     private static final String KEY_DISABLED_LAUNCHERS = "disabled_launchers";
     private static final String KEY_OVERSCAN_SAFE = "overscan_safe";
     private static final String KEY_CLICK_SOUNDS = "click_sounds";
+    private static final String KEY_SFX_PROFILE = "sfx_profile";
+    private static final String KEY_CARD_SHEEN = "card_sheen";
     private static final String KEY_LANG_MODE = "lang_mode";
     private static final String KEY_MAPPED_KEY = "mapped_key_code";
     private static final String KEY_MAPPED_SCAN = "mapped_scan_code";
@@ -95,6 +97,27 @@ public final class Prefs {
     private static final String KEY_YM_UID = "ym_uid";
     private static final String KEY_YM_LOGIN = "ym_login";
     private static final String KEY_CUSTOM_RADIO = "custom_radio_json";
+    private static final String KEY_EQ_PRESET = "audio_eq_preset";
+
+    public static final int EQ_FLAT = 0;
+    public static final int EQ_BASS = 1;
+    public static final int EQ_VOCAL = 2;
+    public static final int EQ_NIGHT = 3;
+    public static final int EQ_CLUB = 4;
+    public static final int EQ_ROCK = 5;
+    public static final int EQ_COUNT = 6;
+
+    public static String eqPresetName(int id) {
+        switch (id) {
+            case EQ_BASS: return I18n.t("Басы", "Bass Boost");
+            case EQ_VOCAL: return I18n.t("Вокал", "Vocal");
+            case EQ_NIGHT: return I18n.t("Ночной", "Night");
+            case EQ_CLUB: return I18n.t("Клуб", "Club");
+            case EQ_ROCK: return I18n.t("Рок", "Rock");
+            case EQ_FLAT:
+            default: return I18n.t("Стандарт", "Flat");
+        }
+    }
 
     public static final int BACKDROP_SILK = 0;
     public static final int BACKDROP_WINTER_SNOW = 1;
@@ -334,8 +357,29 @@ public final class Prefs {
     public boolean isOverscanSafe() { return sp.getBoolean(KEY_OVERSCAN_SAFE, false); }
     public void setOverscanSafe(boolean v) { sp.edit().putBoolean(KEY_OVERSCAN_SAFE, v).apply(); }
 
-    public boolean isClickSounds() { return sp.getBoolean(KEY_CLICK_SOUNDS, true); }
-    public void setClickSounds(boolean v) { sp.edit().putBoolean(KEY_CLICK_SOUNDS, v).apply(); }
+    public boolean isClickSounds() { return getSfxProfile() != SoundEngine.PROFILE_OFF; }
+    public void setClickSounds(boolean v) {
+        setSfxProfile(v ? SoundEngine.PROFILE_PS5 : SoundEngine.PROFILE_OFF);
+    }
+
+    public int getSfxProfile() {
+        if (!sp.contains(KEY_SFX_PROFILE)) {
+            return sp.getBoolean(KEY_CLICK_SOUNDS, true) ? SoundEngine.PROFILE_PS5 : SoundEngine.PROFILE_OFF;
+        }
+        int p = sp.getInt(KEY_SFX_PROFILE, SoundEngine.PROFILE_PS5);
+        return (p < 0 || p >= SoundEngine.PROFILE_COUNT) ? SoundEngine.PROFILE_PS5 : p;
+    }
+
+    public void setSfxProfile(int profile) {
+        int clamped = Math.abs(profile) % SoundEngine.PROFILE_COUNT;
+        sp.edit()
+                .putInt(KEY_SFX_PROFILE, clamped)
+                .putBoolean(KEY_CLICK_SOUNDS, clamped != SoundEngine.PROFILE_OFF)
+                .apply();
+    }
+
+    public boolean isCardSheen() { return sp.getBoolean(KEY_CARD_SHEEN, true); }
+    public void setCardSheen(boolean v) { sp.edit().putBoolean(KEY_CARD_SHEEN, v).apply(); }
 
     public int getLangMode() { return sp.getInt(KEY_LANG_MODE, 0); }
     public void setLangMode(int mode) { sp.edit().putInt(KEY_LANG_MODE, mode % 3).apply(); }
@@ -530,6 +574,15 @@ public final class Prefs {
     public boolean isVpnOneClick() { return sp.getBoolean(KEY_VPN_ONE_CLICK, true); }
     public void setVpnOneClick(boolean enabled) { sp.edit().putBoolean(KEY_VPN_ONE_CLICK, enabled).apply(); }
 
+    public int getEqPreset() {
+        int e = sp.getInt(KEY_EQ_PRESET, EQ_FLAT);
+        return (e < 0 || e >= EQ_COUNT) ? EQ_FLAT : e;
+    }
+
+    public void setEqPreset(int preset) {
+        sp.edit().putInt(KEY_EQ_PRESET, Math.abs(preset) % EQ_COUNT).apply();
+    }
+
     public String getYandexToken() { return sp.getString(KEY_YM_TOKEN, ""); }
     public String getYandexUid() { return sp.getString(KEY_YM_UID, ""); }
     public String getYandexLogin() { return sp.getString(KEY_YM_LOGIN, ""); }
@@ -588,12 +641,15 @@ public final class Prefs {
     public String exportToJson() {
         try {
             JSONObject o = new JSONObject();
-            o.put("version", 4);
+            o.put("version", 5);
             o.put(KEY_PINNED, sp.getString(KEY_PINNED, ""));
             o.put(KEY_HIDDEN, sp.getString(KEY_HIDDEN, ""));
             o.put(KEY_THEME, getThemeId());
             o.put(KEY_ACCENT_ID, getAccentId());
             o.put(KEY_REACTIVE_GLOW, isReactiveGlow());
+            o.put(KEY_CARD_SHEEN, isCardSheen());
+            o.put(KEY_SFX_PROFILE, getSfxProfile());
+            o.put(KEY_EQ_PRESET, getEqPreset());
             o.put(KEY_DARK_CARDS, isDarkCards());
             o.put(KEY_HIDE_PINNED_IN_ALL, isHidePinnedFromAll());
             o.put(KEY_HIDE_CARD_LABELS, isHideCardLabels());
@@ -647,6 +703,9 @@ public final class Prefs {
             if (o.has(KEY_THEME)) ed.putInt(KEY_THEME, Math.abs(o.optInt(KEY_THEME, 0)) % THEME_COUNT);
             if (o.has(KEY_ACCENT_ID)) ed.putInt(KEY_ACCENT_ID, Math.abs(o.optInt(KEY_ACCENT_ID, 0)) % ACCENT_COUNT);
             if (o.has(KEY_REACTIVE_GLOW)) ed.putBoolean(KEY_REACTIVE_GLOW, o.optBoolean(KEY_REACTIVE_GLOW, true));
+            if (o.has(KEY_CARD_SHEEN)) ed.putBoolean(KEY_CARD_SHEEN, o.optBoolean(KEY_CARD_SHEEN, true));
+            if (o.has(KEY_SFX_PROFILE)) ed.putInt(KEY_SFX_PROFILE, Math.abs(o.optInt(KEY_SFX_PROFILE, 1)) % SoundEngine.PROFILE_COUNT);
+            if (o.has(KEY_EQ_PRESET)) ed.putInt(KEY_EQ_PRESET, Math.abs(o.optInt(KEY_EQ_PRESET, 0)) % EQ_COUNT);
             if (o.has(KEY_DARK_CARDS)) ed.putBoolean(KEY_DARK_CARDS, o.optBoolean(KEY_DARK_CARDS, true));
             if (o.has(KEY_HIDE_PINNED_IN_ALL)) ed.putBoolean(KEY_HIDE_PINNED_IN_ALL, o.optBoolean(KEY_HIDE_PINNED_IN_ALL, true));
             if (o.has(KEY_HIDE_CARD_LABELS)) ed.putBoolean(KEY_HIDE_CARD_LABELS, o.optBoolean(KEY_HIDE_CARD_LABELS, false));

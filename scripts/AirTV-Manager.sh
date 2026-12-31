@@ -211,7 +211,7 @@ do_status() {
 }
 
 echo "=============================================="
-msg "   AirTV Launcher 4.1 — Менеджер установки" "   AirTV Launcher 4.1 — Setup Manager"
+msg "   AirTV Launcher 5.0 — Менеджер установки" "   AirTV Launcher 5.0 — Setup Manager"
 echo "=============================================="
 echo ""
 msg "  [1] Установить AirTV Launcher (с бэкапом)" "  [1] Install AirTV Launcher (with backup)"

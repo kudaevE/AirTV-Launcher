@@ -188,7 +188,7 @@ public final class HappToggleService extends AccessibilityService {
             returnToLauncher(null);
         } else if ("inputs".equals(action) || "themes".equals(action)
                 || "settings".equals(action) || "music_overlay".equals(action)
-                || "yandex_music".equals(action)) {
+                || "yandex_music".equals(action) || "now_playing".equals(action)) {
             returnToLauncher(action);
         } else if ("yandex_wave".equals(action)) {
             Prefs p = new Prefs(this);

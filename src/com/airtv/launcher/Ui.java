@@ -110,9 +110,23 @@ public final class Ui {
     }
 
     public static void playClick(View v, Prefs prefs) {
-        if (v != null && (prefs == null || prefs.isClickSounds())) {
-            v.playSoundEffect(SoundEffectConstants.CLICK);
-        }
+        SoundEngine.get().playMove(v, prefs);
+    }
+
+    public static void playConfirm(View v, Prefs prefs) {
+        SoundEngine.get().playConfirm(v, prefs);
+    }
+
+    public static void playBack(View v, Prefs prefs) {
+        SoundEngine.get().playBack(v, prefs);
+    }
+
+    public static void playToggle(View v, Prefs prefs, boolean enabled) {
+        SoundEngine.get().playToggle(v, prefs, enabled);
+    }
+
+    public static void playLike(View v, Prefs prefs) {
+        SoundEngine.get().playLike(v, prefs);
     }
 
     /**

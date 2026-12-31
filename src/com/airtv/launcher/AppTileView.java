@@ -246,7 +246,9 @@ public final class AppTileView extends View {
 
         if (gainFocus) {
             Ui.playClick(this, prefs);
-            triggerSheenSweep();
+            if (prefs == null || prefs.isCardSheen()) {
+                triggerSheenSweep();
+            }
             if (listener != null) listener.onTileFocused(app, accentColor, this);
         } else {
             if (sheenAnim != null) sheenAnim.cancel();
@@ -295,6 +297,7 @@ public final class AppTileView extends View {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
             if (focusedState) animate().scaleX(1.085f).scaleY(1.085f).setDuration(110).start();
             if (!longPressHandled && event.isTracking() && !event.isCanceled()) {
+                Ui.playConfirm(this, prefs);
                 if (listener != null) listener.onTileClick(app, this);
             }
             longPressHandled = false;
@@ -343,13 +346,19 @@ public final class AppTileView extends View {
 
         canvas.restoreToCount(save);
 
-        // Two-tone overhead studio specular rim on focus (bright top bevel -> softer bottom edge)
+        // Two-tone overhead studio specular rim + subtle colored aura halo on focus
         if (moveMode) {
             borderPaint.setShader(null);
             borderPaint.setColor(Ui.COLOR_ACCENT);
             borderPaint.setStrokeWidth(Ui.dpf(getContext(), 2.2f));
             canvas.drawRoundRect(borderRect, cornerRadius, cornerRadius, borderPaint);
         } else if (focusedState) {
+            if (prefs == null || prefs.isCardSheen()) {
+                borderPaint.setShader(null);
+                borderPaint.setColor((0x38 << 24) | (accentColor & 0x00FFFFFF));
+                borderPaint.setStrokeWidth(Ui.dpf(getContext(), 5.0f));
+                canvas.drawRoundRect(borderRect, cornerRadius, cornerRadius, borderPaint);
+            }
             borderPaint.setColor(0xFFFFFFFF);
             borderPaint.setShader(new LinearGradient(0, borderRect.top, 0, borderRect.bottom,
                     0xFFFFFFFF, 0x99FFFFFF, Shader.TileMode.CLAMP));
