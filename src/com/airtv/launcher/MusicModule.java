@@ -278,7 +278,7 @@ public final class MusicModule implements ModuleRegistry.TopModule {
     }
 
     public void openOverlay(Context ctx, MainActivity host, View returnFocus) {
-        host.showOverlay(buildMusicOverlay(ctx, host), returnFocus);
+        host.showOverlay(MusicHubOverlay.build(ctx, host), returnFocus);
     }
 
     public void openFullScreen(Context ctx, MainActivity host, View returnFocus) {
@@ -988,6 +988,7 @@ public final class MusicModule implements ModuleRegistry.TopModule {
     @Override
     public void onTrimMemory() {
         MediaControlHub.get().trimMemory();
+        YandexMusicApi.clearThumbCache();
     }
 
     /**

@@ -3,18 +3,17 @@ package com.airtv.launcher;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,6 +30,7 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -39,14 +39,35 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Full-Screen Cinema Now Playing Stage (Apple Music tvOS inspired):
- * - Living cover-art ambient color mesh backdrop (0 blur bitmaps, ~24 FPS, 0% CPU when closed)
- * - Left: 210dp floating album art with under-glow, live audio wave visualizer, progress bar, transport & Like ♥
- * - Right: Real-time synced LRC karaoke lyrics (LRCLIB + Yandex Music) with smooth glide + ambient clock fallback
+ * Full-Screen Yandex Music TV Studio Player (Zero-Slop Craft):
+ * - Real-photo StackBlur album art backdrop under deep graphite veil (9 KB RAM, 0% idle CPU)
+ * - Left: Pure 240dp cover art (+ seamless Yandex video canvas), Title/Artist + Like/Dislike,
+ *   interactive D-Pad scrubber bar, airy frameless transport (Shuffle, Prev, Hero Play/Pause, Next, Repeat)
+ * - Right: Clean 3-tab experience — Lyrics (Official Yandex LRC 60 FPS karaoke), Queue ("Далее"),
+ *   and Sound & Wave (real 5-band EQ response curve, My Wave mood tuner, Sleep Timer, Sync, Audio Quality)
  */
 public final class NowPlayingOverlay {
+
+    private static final int TAB_LYRICS = 0;
+    private static final int TAB_QUEUE = 1;
+    private static final int TAB_SOUND = 2;
+
+    private static final int TEXT_PRI = 0xFFF5F5F7;
+    private static final int TEXT_SEC = 0xFF9E9EA8;
+    private static final int TEXT_MUTED = 0xFF686872;
+    private static final int INK_DARK = 0xFF0D0D0F;
+    private static final int SURFACE_SUBTLE = 0x18FFFFFF;
+    private static final int BORDER_HAIR = 0x16FFFFFF;
+
+    private static final ExecutorService UI_IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "airtv-player-io");
+        t.setDaemon(true);
+        return t;
+    });
 
     private NowPlayingOverlay() {}
 
@@ -60,35 +81,47 @@ public final class NowPlayingOverlay {
         private final Prefs prefs;
         private final Handler main = new Handler(Looper.getMainLooper());
 
-        private final CoverMeshBackdropView meshBackdrop;
-        private final CoverMediaStage coverStage;
-        private final SpectrumEqualizerView spectrumView;
-        private final TextView sourceBadge;
-        private final TextView eqBadge;
+        private final BlurredArtBackdropView backdrop;
+        private final TextView sourceLabel;
         private final TextView cornerClock;
+        private final TextView[] tabBtns = new TextView[3];
+        private int activeTab = TAB_LYRICS;
+
+        private final CoverMediaStage coverStage;
         private final TextView titleView;
         private final TextView artistView;
+        private final View likeBtn;
+        private final Ui.GlyphView likeGlyph;
+        private final View dislikeBtn;
+
+        private final LinearLayout progressRow;
+        private final TextView liveRadioLabel;
+        private final FrameLayout scrubberHit;
+        private final FrameLayout progressTrack;
+        private final View progressFill;
+        private final View scrubberThumb;
         private final TextView elapsedView;
         private final TextView durationView;
-        private final View progressFill;
-        private final FrameLayout progressTrack;
-        private final LinearLayout progressRow;
-        private final TextView liveRadioBadge;
-        private final SyncedLyricsView lyricsView;
-        private final TextView bottomHint;
 
-        private final Ui.GlyphView playGlyph;
-        private final TextView playLabel;
+        private final View shuffleBtn;
+        private final Ui.GlyphView shuffleGlyph;
         private final View playBtn;
-        private final Ui.GlyphView likeGlyph;
-        private final View likeBtn;
-        private final TextView eqBtnLabel;
-        private final View eqBtn;
+        private final Ui.GlyphView playGlyph;
+        private final View repeatBtn;
+        private final Ui.GlyphView repeatGlyph;
+
+        private final SyncedLyricsView lyricsView;
+        private final ScrollView queueScroll;
+        private final LinearLayout queueList;
+        private final ScrollView soundScroll;
+        private final LinearLayout soundList;
+        private EqCurveView eqCurveView;
 
         private String lastLyricsKey = "";
         private LyricsService.LyricsData currentLyrics = LyricsService.LyricsData.NONE;
         private boolean lyricsLoading;
         private boolean tickRunning;
+        private int lastQueueHash = 0;
 
         private final MediaControlHub.Listener mediaListener = this::bindState;
 
@@ -107,64 +140,79 @@ public final class NowPlayingOverlay {
             this.prefs = host.getPrefs();
             setClickable(true);
 
-            // Layer 0: Living Cover-Art Ambient Color Mesh
-            meshBackdrop = new CoverMeshBackdropView(ctx);
-            addView(meshBackdrop, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            // Layer 0: Genuine blurred album art photo under deep graphite cinema veil
+            backdrop = new BlurredArtBackdropView(ctx);
+            addView(backdrop, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            // Layer 1: Cinema Split Stage
+            // Layer 1: Main Shell on strict 4dp scale
             LinearLayout shell = new LinearLayout(ctx);
             shell.setOrientation(LinearLayout.VERTICAL);
-            int padX = Ui.dp(ctx, prefs.isOverscanSafe() ? 52 : 38);
-            int padY = Ui.dp(ctx, prefs.isOverscanSafe() ? 24 : 18);
+            int padX = Ui.dp(ctx, prefs.isOverscanSafe() ? 52 : 40);
+            int padY = Ui.dp(ctx, prefs.isOverscanSafe() ? 24 : 20);
             shell.setPadding(padX, padY, padX, padY);
             addView(shell, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            // Top quiet bar: Source badge on left, EQ preset pill + tiny clock on right
+            // TOP QUIET CHROME BAR (Source left | 3 clean mode tabs | Tabular clock right)
             LinearLayout topBar = new LinearLayout(ctx);
             topBar.setOrientation(LinearLayout.HORIZONTAL);
             topBar.setGravity(Gravity.CENTER_VERTICAL);
             shell.addView(topBar, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 36)));
 
-            LinearLayout srcPill = new LinearLayout(ctx);
-            srcPill.setOrientation(LinearLayout.HORIZONTAL);
-            srcPill.setGravity(Gravity.CENTER_VERTICAL);
-            topBar.addView(srcPill, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            sourceLabel = new TextView(ctx);
+            sourceLabel.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(sourceLabel, 12.5f);
+            sourceLabel.setTextColor(TEXT_SEC);
+            sourceLabel.setSingleLine(true);
+            sourceLabel.setEllipsize(TextUtils.TruncateAt.END);
+            topBar.addView(sourceLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            View dot = new View(ctx);
-            dot.setBackground(Ui.createDotDrawable(Ui.COLOR_ACCENT));
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 7), Ui.dp(ctx, 7));
-            dLp.rightMargin = Ui.dp(ctx, 8);
-            srcPill.addView(dot, dLp);
-
-            sourceBadge = new TextView(ctx);
-            sourceBadge.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(sourceBadge, 12.5f);
-            sourceBadge.setTextColor(0xCCFFFFFF);
-            srcPill.addView(sourceBadge);
-
-            eqBadge = new TextView(ctx);
-            eqBadge.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(eqBadge, 11.2f);
-            eqBadge.setPadding(Ui.dp(ctx, 9), Ui.dp(ctx, 3), Ui.dp(ctx, 9), Ui.dp(ctx, 3));
-            GradientDrawable eqPillBg = new GradientDrawable();
-            eqPillBg.setCornerRadius(Ui.dpf(ctx, 99));
-            eqPillBg.setColor(0x1CFFFFFF);
-            eqPillBg.setStroke(Math.max(1, Ui.dp(ctx, 0.8f)), 0x24FFFFFF);
-            eqBadge.setBackground(eqPillBg);
-            LinearLayout.LayoutParams eqbLp = new LinearLayout.LayoutParams(
+            // 3 quiet tabs: Текст · Далее · Звук
+            LinearLayout tabGroup = new LinearLayout(ctx);
+            tabGroup.setOrientation(LinearLayout.HORIZONTAL);
+            tabGroup.setGravity(Gravity.CENTER_VERTICAL);
+            String[] tabNames = {
+                    I18n.t("Текст", "Lyrics"),
+                    I18n.t("Далее", "Queue"),
+                    I18n.t("Звук", "Sound")
+            };
+            for (int i = 0; i < 3; i++) {
+                final int tabIdx = i;
+                TextView tb = new TextView(ctx);
+                tb.setTypeface(Ui.FONT_MEDIUM);
+                Ui.setTextSizeU(tb, 12.5f);
+                tb.setText(tabNames[i]);
+                tb.setFocusable(true);
+                tb.setFocusableInTouchMode(true);
+                tb.setClickable(true);
+                tb.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 6), Ui.dp(ctx, 14), Ui.dp(ctx, 6));
+                tb.setOnFocusChangeListener((v, f) -> {
+                    if (f) Ui.playClick(v, prefs);
+                    styleTab(tabIdx, f);
+                });
+                tb.setOnClickListener(v -> {
+                    Ui.playClick(v, prefs);
+                    switchTab(tabIdx);
+                });
+                tabBtns[i] = tb;
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) tLp.leftMargin = Ui.dp(ctx, 4);
+                tabGroup.addView(tb, tLp);
+            }
+            LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            eqbLp.rightMargin = Ui.dp(ctx, 14);
-            topBar.addView(eqBadge, eqbLp);
+            tgLp.rightMargin = Ui.dp(ctx, 20);
+            topBar.addView(tabGroup, tgLp);
 
             cornerClock = new TextView(ctx);
-            cornerClock.setTypeface(Ui.FONT_LIGHT);
-            Ui.setTextSizeU(cornerClock, 15f);
+            cornerClock.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(cornerClock, 13.5f);
             cornerClock.setFontFeatureSettings("tnum");
-            cornerClock.setTextColor(0x99FFFFFF);
+            cornerClock.setTextColor(TEXT_MUTED);
             topBar.addView(cornerClock);
 
-            // Center split row: Left (Artwork + Spectrum + Controls) | Right (Synced Lyrics Canvas)
+            // CENTER ASYMMETRIC SPLIT (42% Left Player | 58% Right Stage)
             LinearLayout split = new LinearLayout(ctx);
             split.setOrientation(LinearLayout.HORIZONTAL);
             split.setGravity(Gravity.CENTER_VERTICAL);
@@ -172,315 +220,663 @@ public final class NowPlayingOverlay {
             split.setClipToPadding(false);
             LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-            spLp.topMargin = Ui.dp(ctx, 10);
-            spLp.bottomMargin = Ui.dp(ctx, 6);
+            spLp.topMargin = Ui.dp(ctx, 16);
             shell.addView(split, spLp);
 
-            // LEFT COLUMN (44%)
+            // LEFT COLUMN (42%)
             LinearLayout leftCol = new LinearLayout(ctx);
             leftCol.setOrientation(LinearLayout.VERTICAL);
             leftCol.setGravity(Gravity.CENTER_VERTICAL);
             leftCol.setClipChildren(false);
             leftCol.setClipToPadding(false);
             LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.44f);
-            lcLp.rightMargin = Ui.dp(ctx, 32);
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.42f);
+            lcLp.rightMargin = Ui.dp(ctx, 40);
             split.addView(leftCol, lcLp);
 
-            int coverSize = Ui.dp(ctx, 194);
+            // Hero Artwork (240dp pure studio frame, zero AI sheen, zero glow halo)
+            int coverSize = Ui.dp(ctx, 240);
             coverStage = new CoverMediaStage(ctx);
             LinearLayout.LayoutParams covLp = new LinearLayout.LayoutParams(coverSize, coverSize);
-            covLp.bottomMargin = Ui.dp(ctx, 12);
+            covLp.bottomMargin = Ui.dp(ctx, 20);
             leftCol.addView(coverStage, covLp);
+
+            // Metadata + Like / Dislike row
+            LinearLayout metaRow = new LinearLayout(ctx);
+            metaRow.setOrientation(LinearLayout.HORIZONTAL);
+            metaRow.setGravity(Gravity.CENTER_VERTICAL);
+            metaRow.setClipChildren(false);
+            leftCol.addView(metaRow, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout metaText = new LinearLayout(ctx);
+            metaText.setOrientation(LinearLayout.VERTICAL);
+            metaRow.addView(metaText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             titleView = new TextView(ctx);
             titleView.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(titleView, 19.5f);
-            titleView.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+            Ui.setTextSizeU(titleView, 20f);
+            titleView.setTextColor(TEXT_PRI);
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
-            leftCol.addView(titleView, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            metaText.addView(titleView);
 
             artistView = new TextView(ctx);
             artistView.setTypeface(Ui.FONT_REGULAR);
             Ui.setTextSizeU(artistView, 13.5f);
-            artistView.setTextColor(0xB8FFFFFF);
+            artistView.setTextColor(TEXT_SEC);
             artistView.setSingleLine(true);
             artistView.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             arLp.topMargin = Ui.dp(ctx, 2);
-            arLp.bottomMargin = Ui.dp(ctx, 8);
-            leftCol.addView(artistView, arLp);
+            metaText.addView(artistView, arLp);
 
-            // 28-bar slender vertical Cinema Spectrum Equalizer shaped live by active EQ preset
-            spectrumView = new SpectrumEqualizerView(ctx);
-            spectrumView.setEqPreset(prefs.getEqPreset());
-            LinearLayout.LayoutParams spvLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 34));
-            spvLp.bottomMargin = Ui.dp(ctx, 10);
-            leftCol.addView(spectrumView, spvLp);
+            Ui.GlyphView[] lg = new Ui.GlyphView[1];
+            likeBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_HEART, 36, 17, lg, () -> {
+                Ui.playLike(this, prefs);
+                MediaControlHub.get().toggleLike(ctx);
+            });
+            likeGlyph = lg[0];
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 36), Ui.dp(ctx, 36));
+            lLp.leftMargin = Ui.dp(ctx, 8);
+            metaRow.addView(likeBtn, lLp);
 
-            // Live radio badge (shown only for radio)
-            liveRadioBadge = new TextView(ctx);
-            liveRadioBadge.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(liveRadioBadge, 11.5f);
-            liveRadioBadge.setTextColor(Ui.COLOR_ACCENT);
-            liveRadioBadge.setText(I18n.t("●  LIVE  ·  Прямой эфир HTTPS", "●  LIVE  ·  HTTPS Radio Stream"));
-            liveRadioBadge.setVisibility(View.GONE);
+            dislikeBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_DISLIKE, 36, 17, null, () -> {
+                Ui.playBack(this, prefs);
+                AirAudioService.dislikeCurrentAndSkip(ctx);
+            });
+            LinearLayout.LayoutParams dlLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 36), Ui.dp(ctx, 36));
+            dlLp.leftMargin = Ui.dp(ctx, 4);
+            metaRow.addView(dislikeBtn, dlLp);
+
+            // Live Radio quiet label (only shown on radio)
+            liveRadioLabel = new TextView(ctx);
+            liveRadioLabel.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(liveRadioLabel, 12f);
+            liveRadioLabel.setTextColor(Ui.COLOR_YM_YELLOW);
+            liveRadioLabel.setText(I18n.t("Прямой эфир · HTTPS", "Live stream · HTTPS"));
+            liveRadioLabel.setVisibility(View.GONE);
             LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lrLp.bottomMargin = Ui.dp(ctx, 14);
-            leftCol.addView(liveRadioBadge, lrLp);
+            lrLp.topMargin = Ui.dp(ctx, 16);
+            lrLp.bottomMargin = Ui.dp(ctx, 16);
+            leftCol.addView(liveRadioLabel, lrLp);
 
-            // Progress bar & timecodes (for tracks with duration)
+            // Interactive Scrubber Bar (focusable! ◀ ▶ seeks ±10s directly!)
             progressRow = new LinearLayout(ctx);
             progressRow.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            prLp.bottomMargin = Ui.dp(ctx, 14);
+            prLp.topMargin = Ui.dp(ctx, 16);
+            prLp.bottomMargin = Ui.dp(ctx, 12);
             leftCol.addView(progressRow, prLp);
+
+            scrubberHit = new FrameLayout(ctx);
+            scrubberHit.setFocusable(true);
+            scrubberHit.setFocusableInTouchMode(true);
+            scrubberHit.setClickable(true);
+            progressRow.addView(scrubberHit, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 20)));
 
             progressTrack = new FrameLayout(ctx);
             GradientDrawable trBg = new GradientDrawable();
-            trBg.setCornerRadius(Ui.dpf(ctx, 3));
-            trBg.setColor(0x2EFFFFFF);
+            trBg.setCornerRadius(Ui.dpf(ctx, 2));
+            trBg.setColor(0x24FFFFFF);
             progressTrack.setBackground(trBg);
-            progressRow.addView(progressTrack, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 5)));
+            FrameLayout.LayoutParams ptLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 4));
+            ptLp.gravity = Gravity.CENTER_VERTICAL;
+            scrubberHit.addView(progressTrack, ptLp);
 
             progressFill = new View(ctx);
             GradientDrawable flBg = new GradientDrawable();
-            flBg.setCornerRadius(Ui.dpf(ctx, 3));
-            flBg.setColor(0xF0FFFFFF);
+            flBg.setCornerRadius(Ui.dpf(ctx, 2));
+            flBg.setColor(TEXT_PRI);
             progressFill.setBackground(flBg);
             progressTrack.addView(progressFill, new FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT));
 
+            scrubberThumb = new View(ctx);
+            GradientDrawable thBg = new GradientDrawable();
+            thBg.setShape(GradientDrawable.OVAL);
+            thBg.setColor(Ui.COLOR_YM_YELLOW);
+            scrubberThumb.setBackground(thBg);
+            scrubberThumb.setVisibility(View.INVISIBLE);
+            FrameLayout.LayoutParams thLp = new FrameLayout.LayoutParams(Ui.dp(ctx, 10), Ui.dp(ctx, 10));
+            thLp.gravity = Gravity.CENTER_VERTICAL;
+            scrubberHit.addView(scrubberThumb, thLp);
+
+            scrubberHit.setOnFocusChangeListener((v, f) -> {
+                if (f) Ui.playClick(v, prefs);
+                GradientDrawable bg = (GradientDrawable) progressFill.getBackground();
+                bg.setColor(f ? Ui.COLOR_YM_YELLOW : TEXT_PRI);
+                scrubberThumb.setVisibility(f ? View.VISIBLE : View.INVISIBLE);
+            });
+            scrubberHit.setOnKeyListener((v, keyCode, ev) -> {
+                if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        AirAudioService.seekByMs(+10_000L);
+                        Ui.playClick(v, prefs);
+                        return true;
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        AirAudioService.seekByMs(-10_000L);
+                        Ui.playClick(v, prefs);
+                        return true;
+                    }
+                }
+                return false;
+            });
+
             LinearLayout times = new LinearLayout(ctx);
             times.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams tmLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            tmLp.topMargin = Ui.dp(ctx, 5);
-            progressRow.addView(times, tmLp);
+            progressRow.addView(times, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
             elapsedView = new TextView(ctx);
             elapsedView.setTypeface(Ui.FONT_REGULAR);
-            Ui.setTextSizeU(elapsedView, 11.2f);
+            Ui.setTextSizeU(elapsedView, 11.5f);
             elapsedView.setFontFeatureSettings("tnum");
-            elapsedView.setTextColor(0x99FFFFFF);
+            elapsedView.setTextColor(TEXT_MUTED);
             elapsedView.setText("0:00");
             times.addView(elapsedView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             durationView = new TextView(ctx);
             durationView.setTypeface(Ui.FONT_REGULAR);
-            Ui.setTextSizeU(durationView, 11.2f);
+            Ui.setTextSizeU(durationView, 11.5f);
             durationView.setFontFeatureSettings("tnum");
-            durationView.setTextColor(0x99FFFFFF);
+            durationView.setTextColor(TEXT_MUTED);
             durationView.setGravity(Gravity.END);
             durationView.setText("0:00");
             times.addView(durationView);
 
-            // Transport bar: ⏮ | [⏸ / ▶] | ⏭ | ♥ | EQ | ■
-            LinearLayout controls = new LinearLayout(ctx);
-            controls.setOrientation(LinearLayout.HORIZONTAL);
-            controls.setGravity(Gravity.CENTER_VERTICAL);
-            controls.setClipChildren(false);
-            controls.setClipToPadding(false);
-            leftCol.addView(controls, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            // Airy Frameless Transport Row: 🔀   ⏮   ( ⏸ )   ⏭   🔁
+            LinearLayout transport = new LinearLayout(ctx);
+            transport.setOrientation(LinearLayout.HORIZONTAL);
+            transport.setGravity(Gravity.CENTER);
+            transport.setClipChildren(false);
+            transport.setClipToPadding(false);
+            leftCol.addView(transport, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 56)));
 
-            int btnH = Ui.dp(ctx, 38);
-            int gap = Ui.dp(ctx, 6);
+            Ui.GlyphView[] shG = new Ui.GlyphView[1];
+            shuffleBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_SHUFFLE, 38, 16, shG, () -> {
+                boolean on = AirAudioService.toggleShuffle(ctx);
+                Ui.playToggle(this, prefs, on);
+                refreshTransportAccents();
+                if (activeTab == TAB_QUEUE) rebuildQueuePanel(ctx);
+            });
+            shuffleGlyph = shG[0];
 
-            View prevBtn = makeIconBtn(ctx, Ui.GlyphView.ICON_PREV, null, () -> {
+            View prevBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_PREV, 42, 18, null, () -> {
                 Ui.playConfirm(this, prefs);
                 MediaControlHub.get().skipPrevious(ctx);
             });
-            prevBtn.setOnLongClickListener(v -> {
-                AirAudioService.seekByMs(-10_000L);
-                Ui.playClick(this, prefs);
-                return true;
-            });
 
-            Ui.GlyphView[] pg = new Ui.GlyphView[1];
-            TextView[] pl = new TextView[1];
-            playBtn = makePlayBtn(ctx, pg, pl, () -> {
+            Ui.GlyphView[] plG = new Ui.GlyphView[1];
+            playBtn = makeHeroPlayCircleBtn(ctx, plG, () -> {
                 Ui.playConfirm(this, prefs);
                 MediaControlHub.get().togglePlayPause(ctx);
             });
-            playGlyph = pg[0];
-            playLabel = pl[0];
-
-            View nextBtn = makeIconBtn(ctx, Ui.GlyphView.ICON_NEXT, null, () -> {
-                Ui.playConfirm(this, prefs);
-                MediaControlHub.get().skipNext(ctx);
-            });
-            nextBtn.setOnLongClickListener(v -> {
-                AirAudioService.seekByMs(10_000L);
-                Ui.playClick(this, prefs);
-                return true;
-            });
-
-            Ui.GlyphView[] lg = new Ui.GlyphView[1];
-            likeBtn = makeIconBtn(ctx, Ui.GlyphView.ICON_HEART, lg, () -> {
-                Ui.playLike(this, prefs);
-                MediaControlHub.get().toggleLike(ctx);
-            });
-            likeGlyph = lg[0];
-
-            TextView[] eqLblHolder = new TextView[1];
-            eqBtn = makeTextBtn(ctx, "EQ", eqLblHolder, () -> {
-                int nextEq = (prefs.getEqPreset() + 1) % Prefs.EQ_COUNT;
-                AirAudioService.applyEqualizerPreset(ctx, nextEq);
-                Ui.playToggle(this, prefs, nextEq != Prefs.EQ_FLAT);
-                refreshEqUi();
-                Toast.makeText(ctx, I18n.t("Эквалайзер: ", "Equalizer: ") + Prefs.eqPresetName(nextEq),
-                        Toast.LENGTH_SHORT).show();
-            });
-            eqBtn.setOnLongClickListener(v -> resetTrackSyncOffset());
-            eqBtnLabel = eqLblHolder[0];
-
-            View stopBtn = makeIconBtn(ctx, Ui.GlyphView.ICON_STOP, null, () -> {
+            playBtn.setOnLongClickListener(v -> {
                 Ui.playBack(this, prefs);
                 AirAudioService.stopPlayback(ctx);
                 host.dismissOverlay();
+                return true;
+            });
+            playGlyph = plG[0];
+
+            View nextBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_NEXT, 42, 18, null, () -> {
+                Ui.playConfirm(this, prefs);
+                MediaControlHub.get().skipNext(ctx);
             });
 
-            controls.addView(prevBtn, new LinearLayout.LayoutParams(Ui.dp(ctx, 42), btnH));
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, btnH, 1f);
-            pLp.leftMargin = gap;
-            controls.addView(playBtn, pLp);
-            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 42), btnH);
-            nLp.leftMargin = gap;
-            controls.addView(nextBtn, nLp);
-            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 42), btnH);
-            lLp.leftMargin = gap;
-            controls.addView(likeBtn, lLp);
-            LinearLayout.LayoutParams eqLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 46), btnH);
-            eqLp.leftMargin = gap;
-            controls.addView(eqBtn, eqLp);
-            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 42), btnH);
-            stLp.leftMargin = gap;
-            controls.addView(stopBtn, stLp);
+            Ui.GlyphView[] rpG = new Ui.GlyphView[1];
+            repeatBtn = makeFramelessCircleBtn(ctx, Ui.GlyphView.ICON_REPEAT, 38, 16, rpG, () -> {
+                int mode = AirAudioService.cycleRepeatMode(ctx);
+                Ui.playToggle(this, prefs, mode != Prefs.REPEAT_OFF);
+                refreshTransportAccents();
+            });
+            repeatGlyph = rpG[0];
 
-            // RIGHT COLUMN (56%): Synced Karaoke Lyrics + Ambient Clock Fallback
+            int tGap = Ui.dp(ctx, 14);
+            transport.addView(shuffleBtn, new LinearLayout.LayoutParams(Ui.dp(ctx, 38), Ui.dp(ctx, 38)));
+            LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 42), Ui.dp(ctx, 42));
+            pvLp.leftMargin = tGap;
+            transport.addView(prevBtn, pvLp);
+            LinearLayout.LayoutParams plLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 52), Ui.dp(ctx, 52));
+            plLp.leftMargin = tGap;
+            transport.addView(playBtn, plLp);
+            LinearLayout.LayoutParams nxLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 42), Ui.dp(ctx, 42));
+            nxLp.leftMargin = tGap;
+            transport.addView(nextBtn, nxLp);
+            LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 38), Ui.dp(ctx, 38));
+            rpLp.leftMargin = tGap;
+            transport.addView(repeatBtn, rpLp);
+
+            // RIGHT COLUMN (58%): 3 switchable panes (Lyrics | Queue | Sound & Wave)
+            FrameLayout rightStage = new FrameLayout(ctx);
+            split.addView(rightStage, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.58f));
+
             lyricsView = new SyncedLyricsView(ctx, prefs);
-            LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.MATCH_PARENT, 0.56f);
-            split.addView(lyricsView, rcLp);
+            rightStage.addView(lyricsView, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-            // Subtle footer hint
-            bottomHint = new TextView(ctx);
-            bottomHint.setTypeface(Ui.FONT_REGULAR);
-            Ui.setTextSizeU(bottomHint, 11.2f);
-            bottomHint.setTextColor(0x66FFFFFF);
-            bottomHint.setGravity(Gravity.CENTER);
-            bottomHint.setText(I18n.t(
-                    "▲ ▼ прокрутка текста  ·  EQ эквалайзер  ·  Долгий ⏮/⏭ перемотка 10с  ·  Назад свернуть",
-                    "▲ ▼ scroll lyrics  ·  EQ equalizer  ·  Hold ⏮/⏭ seek 10s  ·  Back minimize"));
-            shell.addView(bottomHint, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            queueScroll = new ScrollView(ctx);
+            queueScroll.setVerticalScrollBarEnabled(false);
+            queueScroll.setVisibility(View.GONE);
+            queueList = new LinearLayout(ctx);
+            queueList.setOrientation(LinearLayout.VERTICAL);
+            queueScroll.addView(queueList);
+            rightStage.addView(queueScroll, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-            refreshEqUi();
+            soundScroll = new ScrollView(ctx);
+            soundScroll.setVerticalScrollBarEnabled(false);
+            soundScroll.setVisibility(View.GONE);
+            soundList = new LinearLayout(ctx);
+            soundList.setOrientation(LinearLayout.VERTICAL);
+            soundScroll.addView(soundList);
+            rightStage.addView(soundScroll, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+            switchTab(TAB_LYRICS);
+            refreshTransportAccents();
             bindState(MediaControlHub.get().getState());
             playBtn.post(playBtn::requestFocus);
         }
 
-        private void refreshEqUi() {
-            int preset = prefs.getEqPreset();
-            boolean active = preset != Prefs.EQ_FLAT;
-            eqBadge.setText("EQ · " + Prefs.eqPresetName(preset));
-            eqBadge.setTextColor(active ? Ui.COLOR_ACCENT : 0xA8FFFFFF);
-            spectrumView.setEqPreset(preset);
-            if (eqBtnLabel != null && !eqBtn.isFocused()) {
-                eqBtnLabel.setTextColor(active ? Ui.COLOR_ACCENT : Ui.COLOR_TEXT_PRIMARY);
+        private void switchTab(int idx) {
+            activeTab = idx;
+            for (int i = 0; i < 3; i++) {
+                styleTab(i, tabBtns[i].isFocused());
+            }
+            lyricsView.setVisibility(idx == TAB_LYRICS ? View.VISIBLE : View.GONE);
+            queueScroll.setVisibility(idx == TAB_QUEUE ? View.VISIBLE : View.GONE);
+            soundScroll.setVisibility(idx == TAB_SOUND ? View.VISIBLE : View.GONE);
+            if (idx == TAB_QUEUE) rebuildQueuePanel(getContext());
+            else if (idx == TAB_SOUND) rebuildSoundPanel(getContext());
+        }
+
+        private void styleTab(int idx, boolean focused) {
+            TextView tb = tabBtns[idx];
+            boolean selected = (idx == activeTab);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Ui.dpf(getContext(), 8));
+            if (focused) {
+                bg.setColor(TEXT_PRI);
+                tb.setTextColor(INK_DARK);
+            } else if (selected) {
+                bg.setColor(SURFACE_SUBTLE);
+                tb.setTextColor(TEXT_PRI);
+            } else {
+                bg.setColor(0x00000000);
+                tb.setTextColor(TEXT_MUTED);
+            }
+            tb.setBackground(bg);
+        }
+
+        private void refreshTransportAccents() {
+            boolean sh = prefs.isShuffle();
+            if (shuffleGlyph != null && !shuffleBtn.isFocused()) {
+                shuffleGlyph.setTint(sh ? Ui.COLOR_YM_YELLOW : TEXT_SEC);
+            }
+            int rep = prefs.getRepeatMode();
+            if (repeatGlyph != null) {
+                int icon = (rep == Prefs.REPEAT_ONE) ? Ui.GlyphView.ICON_REPEAT_ONE : Ui.GlyphView.ICON_REPEAT;
+                int tint = repeatBtn.isFocused() ? INK_DARK
+                        : (rep != Prefs.REPEAT_OFF ? Ui.COLOR_YM_YELLOW : TEXT_SEC);
+                repeatGlyph.setIcon(icon, tint);
             }
         }
 
-        private View makeTextBtn(Context ctx, String label, TextView[] outLbl, Runnable action) {
-            FrameLayout btn = new FrameLayout(ctx);
-            btn.setFocusable(true);
-            btn.setFocusableInTouchMode(true);
-            btn.setClickable(true);
-            btn.setBackground(Ui.createRowItemBackground(ctx, 11));
+        private void rebuildQueuePanel(Context ctx) {
+            queueList.removeAllViews();
+            List<YandexMusicApi.TrackItem> q = AirAudioService.getQueueSnapshot();
+            int curIdx = AirAudioService.getQueueIndex();
+            lastQueueHash = q.size() * 31 + curIdx;
 
-            TextView tv = new TextView(ctx);
-            tv.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(tv, 12.2f);
-            tv.setText(label);
-            tv.setTextColor(Ui.COLOR_TEXT_PRIMARY);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.CENTER;
-            btn.addView(tv, lp);
-            if (outLbl != null) outLbl[0] = tv;
+            TextView hdr = new TextView(ctx);
+            hdr.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(hdr, 13f);
+            hdr.setTextColor(TEXT_SEC);
+            hdr.setText(q.isEmpty()
+                    ? I18n.t("Очередь пуста (прямой эфир радио)", "No queue (live radio stream)")
+                    : I18n.t("Далее в очереди · ", "Up next · ") + q.size());
+            LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            hLp.bottomMargin = Ui.dp(ctx, 12);
+            queueList.addView(hdr, hLp);
 
-            btn.setOnFocusChangeListener((v, hasFocus) -> {
-                Ui.animateFocusScale(v, hasFocus, 1.06f);
-                if (hasFocus) Ui.playClick(v, prefs);
-                boolean eqActive = prefs.getEqPreset() != Prefs.EQ_FLAT;
-                tv.setTextColor(hasFocus ? Ui.COLOR_TEXT_ON_LIGHT
-                        : (eqActive ? Ui.COLOR_ACCENT : Ui.COLOR_TEXT_PRIMARY));
-            });
-            btn.setOnClickListener(v -> action.run());
-            return btn;
+            int start = Math.max(0, curIdx);
+            int limit = Math.min(q.size(), start + 24);
+            for (int i = start; i < limit; i++) {
+                final int idx = i;
+                final boolean isCurrent = (i == curIdx);
+                YandexMusicApi.TrackItem tr = q.get(i);
+
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setFocusable(true);
+                row.setFocusableInTouchMode(true);
+                row.setClickable(true);
+                row.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 8), Ui.dp(ctx, 12), Ui.dp(ctx, 8));
+                row.setBackground(makeRowSelector(ctx, isCurrent));
+
+                // Quiet active marker bar on current track
+                View bar = new View(ctx);
+                bar.setBackgroundColor(isCurrent ? Ui.COLOR_YM_YELLOW : 0x00000000);
+                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 3), Ui.dp(ctx, 24));
+                bLp.rightMargin = Ui.dp(ctx, 8);
+                row.addView(bar, bLp);
+
+                MusicHubOverlay.ThumbView thumb = new MusicHubOverlay.ThumbView(ctx, 6);
+                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 38), Ui.dp(ctx, 38));
+                tLp.rightMargin = Ui.dp(ctx, 12);
+                row.addView(thumb, tLp);
+
+                if (!tr.coverUri.isEmpty()) {
+                    Bitmap cached = YandexMusicApi.getCachedThumb(tr.coverUri);
+                    if (cached != null) {
+                        thumb.setBitmap(cached);
+                    } else {
+                        UI_IO.execute(() -> {
+                            Bitmap b = YandexMusicApi.downloadThumbBitmap(tr.coverUri, 120);
+                            if (b != null) main.post(() -> { if (thumb.isAttachedToWindow()) thumb.setBitmap(b); });
+                        });
+                    }
+                }
+
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView tTv = new TextView(ctx);
+                tTv.setTypeface(Ui.FONT_MEDIUM);
+                Ui.setTextSizeU(tTv, 13.5f);
+                tTv.setTextColor(Ui.createInvertedTextColors(isCurrent ? Ui.COLOR_YM_YELLOW : TEXT_PRI));
+                tTv.setDuplicateParentStateEnabled(true);
+                tTv.setSingleLine(true);
+                tTv.setEllipsize(TextUtils.TruncateAt.END);
+                tTv.setText(tr.title);
+                col.addView(tTv);
+
+                TextView aTv = new TextView(ctx);
+                aTv.setTypeface(Ui.FONT_REGULAR);
+                Ui.setTextSizeU(aTv, 11.8f);
+                aTv.setTextColor(Ui.createInvertedSubtextColors());
+                aTv.setDuplicateParentStateEnabled(true);
+                aTv.setSingleLine(true);
+                aTv.setEllipsize(TextUtils.TruncateAt.END);
+                aTv.setText(tr.artist);
+                col.addView(aTv);
+
+                if (tr.durationMs > 0) {
+                    TextView dTv = new TextView(ctx);
+                    dTv.setTypeface(Ui.FONT_REGULAR);
+                    Ui.setTextSizeU(dTv, 11.5f);
+                    dTv.setFontFeatureSettings("tnum");
+                    dTv.setTextColor(Ui.createInvertedSubtextColors());
+                    dTv.setDuplicateParentStateEnabled(true);
+                    dTv.setText(formatMs(tr.durationMs));
+                    row.addView(dTv);
+                }
+
+                row.setOnFocusChangeListener((v, f) -> { if (f) Ui.playClick(v, prefs); });
+                row.setOnClickListener(v -> {
+                    Ui.playConfirm(this, prefs);
+                    AirAudioService.playQueueIndex(ctx, idx);
+                });
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rLp.bottomMargin = Ui.dp(ctx, 4);
+                queueList.addView(row, rLp);
+            }
         }
 
-        private View makeIconBtn(Context ctx, int glyph, Ui.GlyphView[] outRef, Runnable action) {
+        private void rebuildSoundPanel(Context ctx) {
+            soundList.removeAllViews();
+
+            // 1. REAL 5-BAND EQUALIZER FREQUENCY CURVE + 6 PRESET CHIPS
+            addSoundSectionHeader(ctx, I18n.t("Эквалайзер (5 полос)", "Equalizer (5-band)"));
+
+            eqCurveView = new EqCurveView(ctx);
+            eqCurveView.setPreset(prefs.getEqPreset());
+            LinearLayout.LayoutParams eqcLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, 92));
+            eqcLp.bottomMargin = Ui.dp(ctx, 10);
+            soundList.addView(eqCurveView, eqcLp);
+
+            LinearLayout eqRow = new LinearLayout(ctx);
+            eqRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams eqrLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            eqrLp.bottomMargin = Ui.dp(ctx, 18);
+            soundList.addView(eqRow, eqrLp);
+
+            int curEq = prefs.getEqPreset();
+            for (int i = 0; i < Prefs.EQ_COUNT; i++) {
+                final int preset = i;
+                boolean sel = (i == curEq);
+                TextView chip = new TextView(ctx);
+                chip.setTypeface(Ui.FONT_MEDIUM);
+                Ui.setTextSizeU(chip, 11.8f);
+                chip.setText(Prefs.eqPresetName(i));
+                chip.setGravity(Gravity.CENTER);
+                chip.setFocusable(true);
+                chip.setFocusableInTouchMode(true);
+                chip.setClickable(true);
+                chip.setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 7), Ui.dp(ctx, 6), Ui.dp(ctx, 7));
+                chip.setBackground(makePresetChipBg(ctx, sel));
+                chip.setTextColor(sel ? INK_DARK : TEXT_PRI);
+                chip.setOnFocusChangeListener((v, f) -> {
+                    if (f) Ui.playClick(v, prefs);
+                    chip.setTextColor((f || sel) ? INK_DARK : TEXT_PRI);
+                });
+                chip.setOnClickListener(v -> {
+                    AirAudioService.applyEqualizerPreset(ctx, preset);
+                    Ui.playToggle(this, prefs, preset != Prefs.EQ_FLAT);
+                    rebuildSoundPanel(ctx);
+                });
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) cLp.leftMargin = Ui.dp(ctx, 6);
+                eqRow.addView(chip, cLp);
+            }
+
+            // 2. MY WAVE LIVE TUNER (when signed into Yandex Music)
+            if (prefs.hasYandexToken()) {
+                addSoundSectionHeader(ctx, I18n.t("Настройка Моей волны", "My Wave tuning"));
+
+                addSoundRow(ctx, I18n.t("Настроение", "Mood"), waveMoodLabel(prefs.getWaveMood()), () -> {
+                    String next = nextIn(prefs.getWaveMood(), new String[]{"all", "active", "fun", "calm", "sad"});
+                    AirAudioService.applyWaveSettingsAndRestart(ctx, next, prefs.getWaveDiversity(), prefs.getWaveLang());
+                    Ui.playToggle(this, prefs, !"all".equals(next));
+                    rebuildSoundPanel(ctx);
+                });
+
+                addSoundRow(ctx, I18n.t("Характер треков", "Character"), waveDivLabel(prefs.getWaveDiversity()), () -> {
+                    String next = nextIn(prefs.getWaveDiversity(), new String[]{"default", "favorite", "discover", "popular"});
+                    AirAudioService.applyWaveSettingsAndRestart(ctx, prefs.getWaveMood(), next, prefs.getWaveLang());
+                    Ui.playToggle(this, prefs, !"default".equals(next));
+                    rebuildSoundPanel(ctx);
+                });
+
+                addSoundRow(ctx, I18n.t("Язык", "Language"), waveLangLabel(prefs.getWaveLang()), () -> {
+                    String next = nextIn(prefs.getWaveLang(), new String[]{"any", "russian", "not-russian", "without-words"});
+                    AirAudioService.applyWaveSettingsAndRestart(ctx, prefs.getWaveMood(), prefs.getWaveDiversity(), next);
+                    Ui.playToggle(this, prefs, !"any".equals(next));
+                    rebuildSoundPanel(ctx);
+                });
+            }
+
+            // 3. PLAYBACK, SYNC & SLEEP TIMER
+            addSoundSectionHeader(ctx, I18n.t("Воспроизведение и синхрон", "Playback & sync"));
+
+            if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                int trOff = prefs.getTrackLyricOffsetMs(lastLyricsKey);
+                addSoundRow(ctx, I18n.t("Сдвиг текста этого трека", "Track lyrics offset"),
+                        Prefs.formatSyncOffsetMs(trOff), () -> {
+                            int next = trOff + 250;
+                            if (next > 1500) next = -1500;
+                            prefs.setTrackLyricOffsetMs(lastLyricsKey, next);
+                            lyricsView.setTrackOffsetMs(next, true);
+                            Ui.playClick(this, prefs);
+                            rebuildSoundPanel(ctx);
+                        });
+            }
+
+            addSoundRow(ctx, I18n.t("Задержка ТВ / Bluetooth", "Global TV / BT delay"),
+                    Prefs.formatSyncOffsetMs(prefs.getLyricGlobalOffsetMs()), () -> {
+                        int next = prefs.cycleLyricGlobalOffsetMs();
+                        Ui.playToggle(this, prefs, next != 0);
+                        rebuildSoundPanel(ctx);
+                    });
+
+            int sleepMin = AirAudioService.getSleepTimerRemainingMin();
+            addSoundRow(ctx, I18n.t("Таймер сна", "Sleep timer"),
+                    sleepMin > 0 ? (sleepMin + I18n.t(" мин", " min")) : I18n.t("Выкл", "Off"), () -> {
+                        int next = AirAudioService.cycleSleepTimer(ctx);
+                        Ui.playToggle(this, prefs, next > 0);
+                        rebuildSoundPanel(ctx);
+                    });
+
+            boolean hq = prefs.isAudioHighQuality();
+            addSoundRow(ctx, I18n.t("Качество аудио", "Audio quality"),
+                    hq ? I18n.t("Высокое · 320 kbps", "High · 320 kbps")
+                            : I18n.t("Оптимальное · 192 kbps", "Balanced · 192 kbps"), () -> {
+                        prefs.setAudioHighQuality(!hq);
+                        Ui.playToggle(this, prefs, !hq);
+                        rebuildSoundPanel(ctx);
+                    });
+
+            addSoundRow(ctx, I18n.t("Остановить плеер", "Stop playback"), "", () -> {
+                Ui.playBack(this, prefs);
+                AirAudioService.stopPlayback(ctx);
+                host.dismissOverlay();
+            });
+        }
+
+        private void addSoundSectionHeader(Context ctx, String text) {
+            TextView tv = new TextView(ctx);
+            tv.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(tv, 12f);
+            tv.setTextColor(TEXT_MUTED);
+            tv.setText(text);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Ui.dp(ctx, 4);
+            lp.bottomMargin = Ui.dp(ctx, 8);
+            soundList.addView(tv, lp);
+        }
+
+        private void addSoundRow(Context ctx, String title, String value, Runnable onClick) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+            row.setClickable(true);
+            row.setBackground(makeRowSelector(ctx, false));
+            row.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 10), Ui.dp(ctx, 12), Ui.dp(ctx, 10));
+
+            TextView t = new TextView(ctx);
+            t.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(t, 13.5f);
+            t.setTextColor(Ui.createInvertedTextColors(TEXT_PRI));
+            t.setDuplicateParentStateEnabled(true);
+            t.setText(title);
+            row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (value != null && !value.isEmpty()) {
+                TextView v = new TextView(ctx);
+                v.setTypeface(Ui.FONT_REGULAR);
+                Ui.setTextSizeU(v, 12.5f);
+                v.setTextColor(Ui.createInvertedSubtextColors());
+                v.setDuplicateParentStateEnabled(true);
+                v.setText(value);
+                row.addView(v);
+            }
+            row.setOnFocusChangeListener((vw, f) -> { if (f) Ui.playClick(vw, prefs); });
+            row.setOnClickListener(vw -> onClick.run());
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = Ui.dp(ctx, 4);
+            soundList.addView(row, rLp);
+        }
+
+        private View makeFramelessCircleBtn(Context ctx, int glyph, int sizeU, int iconU,
+                                            Ui.GlyphView[] outRef, Runnable action) {
             FrameLayout btn = new FrameLayout(ctx);
             btn.setFocusable(true);
             btn.setFocusableInTouchMode(true);
             btn.setClickable(true);
-            btn.setBackground(Ui.createRowItemBackground(ctx, 11));
 
-            Ui.GlyphView iv = new Ui.GlyphView(ctx, glyph, Ui.COLOR_TEXT_PRIMARY);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(ctx, 16), Ui.dp(ctx, 16));
+            float r = Ui.dpf(ctx, sizeU * 0.5f);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setCornerRadius(r);
+            normal.setColor(0x00000000);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setCornerRadius(r);
+            focused.setColor(TEXT_PRI);
+            StateListDrawable bg = new StateListDrawable();
+            bg.addState(new int[]{android.R.attr.state_focused}, focused);
+            bg.addState(new int[]{android.R.attr.state_pressed}, focused);
+            bg.addState(new int[]{}, normal);
+            btn.setBackground(bg);
+
+            Ui.GlyphView iv = new Ui.GlyphView(ctx, glyph, TEXT_SEC);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(ctx, iconU), Ui.dp(ctx, iconU));
             lp.gravity = Gravity.CENTER;
             btn.addView(iv, lp);
             if (outRef != null) outRef[0] = iv;
 
-            btn.setOnFocusChangeListener((v, hasFocus) -> {
-                Ui.animateFocusScale(v, hasFocus, 1.06f);
-                if (hasFocus) Ui.playClick(v, prefs);
-                boolean likedHeart = (iv == likeGlyph) && MediaControlHub.get().getState().liked;
-                iv.setTint(hasFocus ? Ui.COLOR_TEXT_ON_LIGHT
-                        : (likedHeart ? 0xFFF43F5E : Ui.COLOR_TEXT_PRIMARY));
+            btn.setOnFocusChangeListener((v, f) -> {
+                if (f) Ui.playClick(v, prefs);
+                if (iv == likeGlyph) {
+                    boolean liked = MediaControlHub.get().getState().liked;
+                    iv.setTint(f ? INK_DARK : (liked ? Ui.COLOR_YM_YELLOW : TEXT_SEC));
+                } else if (iv == shuffleGlyph) {
+                    iv.setTint(f ? INK_DARK : (prefs.isShuffle() ? Ui.COLOR_YM_YELLOW : TEXT_SEC));
+                } else if (iv == repeatGlyph) {
+                    iv.setTint(f ? INK_DARK : (prefs.getRepeatMode() != Prefs.REPEAT_OFF ? Ui.COLOR_YM_YELLOW : TEXT_SEC));
+                } else {
+                    iv.setTint(f ? INK_DARK : TEXT_PRI);
+                }
             });
             btn.setOnClickListener(v -> action.run());
             return btn;
         }
 
-        private View makePlayBtn(Context ctx, Ui.GlyphView[] outGlyph, TextView[] outLbl, Runnable action) {
-            LinearLayout btn = new LinearLayout(ctx);
-            btn.setOrientation(LinearLayout.HORIZONTAL);
-            btn.setGravity(Gravity.CENTER);
+        private View makeHeroPlayCircleBtn(Context ctx, Ui.GlyphView[] outGlyph, Runnable action) {
+            FrameLayout btn = new FrameLayout(ctx);
             btn.setFocusable(true);
             btn.setFocusableInTouchMode(true);
             btn.setClickable(true);
-            btn.setBackground(Ui.createRowItemBackground(ctx, 11));
-            btn.setPadding(Ui.dp(ctx, 10), 0, Ui.dp(ctx, 10), 0);
 
-            Ui.GlyphView iv = new Ui.GlyphView(ctx, Ui.GlyphView.ICON_PAUSE, Ui.COLOR_TEXT_PRIMARY);
-            LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(Ui.dp(ctx, 16), Ui.dp(ctx, 16));
-            iLp.rightMargin = Ui.dp(ctx, 7);
-            btn.addView(iv, iLp);
+            float r = Ui.dpf(ctx, 26);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setCornerRadius(r);
+            normal.setColor(TEXT_PRI);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setCornerRadius(r);
+            focused.setColor(Ui.COLOR_YM_YELLOW);
+            StateListDrawable bg = new StateListDrawable();
+            bg.addState(new int[]{android.R.attr.state_focused}, focused);
+            bg.addState(new int[]{android.R.attr.state_pressed}, focused);
+            bg.addState(new int[]{}, normal);
+            btn.setBackground(bg);
 
-            TextView tv = new TextView(ctx);
-            tv.setTypeface(Ui.FONT_MEDIUM);
-            Ui.setTextSizeU(tv, 13.5f);
-            tv.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
-            tv.setDuplicateParentStateEnabled(true);
-            tv.setSingleLine(true);
-            btn.addView(tv);
-
+            Ui.GlyphView iv = new Ui.GlyphView(ctx, Ui.GlyphView.ICON_PAUSE, INK_DARK);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(ctx, 20), Ui.dp(ctx, 20));
+            lp.gravity = Gravity.CENTER;
+            btn.addView(iv, lp);
             outGlyph[0] = iv;
-            outLbl[0] = tv;
 
-            btn.setOnFocusChangeListener((v, hasFocus) -> {
-                Ui.animateFocusScale(v, hasFocus, 1.04f);
-                if (hasFocus) Ui.playClick(v, prefs);
-                iv.setTint(hasFocus ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_PRIMARY);
+            btn.setOnFocusChangeListener((v, f) -> {
+                if (f) Ui.playClick(v, prefs);
+                Ui.animateFocusScale(v, f, 1.06f);
             });
             btn.setOnClickListener(v -> action.run());
             return btn;
@@ -490,21 +886,25 @@ public final class NowPlayingOverlay {
         public boolean dispatchKeyEvent(KeyEvent event) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 int code = event.getKeyCode();
-                if (code == KeyEvent.KEYCODE_DPAD_UP) {
-                    if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
-                        nudgeSyncOffset(+250);
-                    } else {
-                        lyricsView.nudgeManualScroll(-1);
-                    }
+                if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                    AirAudioService.seekByMs(10_000L);
                     return true;
                 }
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                    AirAudioService.seekByMs(-10_000L);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_CHANNEL_UP) {
+                    if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                        nudgeSyncOffset(+250);
+                        return true;
+                    }
+                }
+                if (code == KeyEvent.KEYCODE_CHANNEL_DOWN) {
                     if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
                         nudgeSyncOffset(-250);
-                    } else {
-                        lyricsView.nudgeManualScroll(+1);
+                        return true;
                     }
-                    return true;
                 }
                 if (code == KeyEvent.KEYCODE_0 || code == KeyEvent.KEYCODE_NUMPAD_0) {
                     if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
@@ -514,28 +914,8 @@ public final class NowPlayingOverlay {
                         return true;
                     }
                 }
-                if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                    AirAudioService.seekByMs(10_000L);
-                    return true;
-                }
-                if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
-                    AirAudioService.seekByMs(-10_000L);
-                    return true;
-                }
             }
             return super.dispatchKeyEvent(event);
-        }
-
-        private boolean resetTrackSyncOffset() {
-            if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
-                prefs.setTrackLyricOffsetMs(lastLyricsKey, 0);
-                lyricsView.setTrackOffsetMs(0, true);
-                Ui.playClick(this, prefs);
-                Toast.makeText(getContext(), I18n.t("Синхрон текста сброшен (0.0с)", "Lyrics sync reset (0.0s)"),
-                        Toast.LENGTH_SHORT).show();
-                return true;
-            }
-            return false;
         }
 
         private void nudgeSyncOffset(int deltaMs) {
@@ -545,24 +925,11 @@ public final class NowPlayingOverlay {
             Ui.playClick(this, prefs);
         }
 
-        private void updateBottomHint(boolean syncedLyrics) {
-            if (syncedLyrics) {
-                bottomHint.setText(I18n.t(
-                        "▲ ▼ синхрон текста (±0.25с)  ·  0 сброс  ·  EQ эквалайзер  ·  Долгий ⏮/⏭ ±10с  ·  Назад свернуть",
-                        "▲ ▼ sync lyrics (±0.25s)  ·  0 reset  ·  EQ equalizer  ·  Hold ⏮/⏭ ±10s  ·  Back minimize"));
-            } else {
-                bottomHint.setText(I18n.t(
-                        "▲ ▼ прокрутка текста  ·  EQ эквалайзер  ·  Долгий ⏮/⏭ перемотка 10с  ·  Назад свернуть",
-                        "▲ ▼ scroll lyrics  ·  EQ equalizer  ·  Hold ⏮/⏭ seek 10s  ·  Back minimize"));
-            }
-        }
-
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             MediaControlHub.get().addListener(mediaListener);
             tickRunning = true;
-            meshBackdrop.setRunning(true);
             main.post(progressTicker);
         }
 
@@ -570,58 +937,57 @@ public final class NowPlayingOverlay {
         protected void onDetachedFromWindow() {
             tickRunning = false;
             main.removeCallbacks(progressTicker);
-            meshBackdrop.setRunning(false);
-            spectrumView.setPlaying(false);
             coverStage.release();
             MediaControlHub.get().removeListener(mediaListener);
             super.onDetachedFromWindow();
         }
 
         private void bindState(MediaControlHub.TrackState st) {
-            refreshEqUi();
+            refreshTransportAccents();
             if (st == null || !st.active) {
-                sourceBadge.setText(I18n.t("AirTV Музыка", "AirTV Music"));
-                titleView.setText(I18n.t("Музыка не воспроизводится", "Nothing playing"));
+                sourceLabel.setText(I18n.t("Музыка", "Music"));
+                titleView.setText(I18n.t("Ничего не играет", "Nothing playing"));
                 artistView.setText("");
-                coverStage.setMedia(null, "", Ui.COLOR_ACCENT, false);
-                meshBackdrop.setArtwork(null);
-                spectrumView.setPlaying(false);
+                backdrop.setArtwork(null);
+                coverStage.setMedia(null, "", false);
                 likeBtn.setVisibility(View.GONE);
-                lyricsView.setModeAmbient(I18n.t("Включите Яндекс Музыку или ТВ-Радио", "Start Yandex Music or TV Radio"));
+                dislikeBtn.setVisibility(View.GONE);
+                lyricsView.setModeAmbient("");
                 return;
             }
 
-            sourceBadge.setText(!st.sourceName.isEmpty() ? st.sourceName : I18n.t("Сейчас играет", "Now playing"));
+            sourceLabel.setText(!st.sourceName.isEmpty() ? st.sourceName : I18n.t("Сейчас играет", "Now playing"));
             titleView.setText(st.title);
             artistView.setText(st.artist);
-            spectrumView.setPlaying(st.playing);
             lyricsView.setPlaying(st.playing);
 
-            int accent = meshBackdrop.setArtwork(st.artwork);
-            spectrumView.setAccentColor(accent);
-            coverStage.setMedia(st.artwork, st.videoUri, accent, st.playing);
+            backdrop.setArtwork(st.artwork);
+            coverStage.setMedia(st.artwork, st.videoUri, st.playing);
 
-            boolean playFocused = playBtn.isFocused();
-            playGlyph.setIcon(st.playing ? Ui.GlyphView.ICON_PAUSE : Ui.GlyphView.ICON_PLAY,
-                    playFocused ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_PRIMARY);
-            playLabel.setText(st.playing ? I18n.t("Пауза", "Pause") : I18n.t("Играть", "Play"));
+            playGlyph.setIcon(st.playing ? Ui.GlyphView.ICON_PAUSE : Ui.GlyphView.ICON_PLAY, INK_DARK);
 
             likeBtn.setVisibility(st.canLike ? View.VISIBLE : View.GONE);
+            dislikeBtn.setVisibility(st.canLike ? View.VISIBLE : View.GONE);
             if (st.canLike) {
                 boolean lf = likeBtn.isFocused();
                 likeGlyph.setIcon(st.liked ? Ui.GlyphView.ICON_HEART_FILLED : Ui.GlyphView.ICON_HEART,
-                        lf ? Ui.COLOR_TEXT_ON_LIGHT : (st.liked ? 0xFFF43F5E : Ui.COLOR_TEXT_PRIMARY));
+                        lf ? INK_DARK : (st.liked ? Ui.COLOR_YM_YELLOW : TEXT_SEC));
             }
 
-            boolean isRadio = AirAudioService.isRadioMode() || !st.canLike && AirAudioService.getDurationMs() == 0L;
-            liveRadioBadge.setVisibility(isRadio ? View.VISIBLE : View.GONE);
+            boolean isRadio = AirAudioService.isRadioMode() || (!st.canLike && AirAudioService.getDurationMs() == 0L);
+            liveRadioLabel.setVisibility(isRadio ? View.VISIBLE : View.GONE);
             progressRow.setVisibility(isRadio ? View.GONE : View.VISIBLE);
+
+            if (activeTab == TAB_QUEUE) {
+                List<YandexMusicApi.TrackItem> q = AirAudioService.getQueueSnapshot();
+                int h = q.size() * 31 + AirAudioService.getQueueIndex();
+                if (h != lastQueueHash) rebuildQueuePanel(getContext());
+            }
 
             if (isRadio) {
                 lastLyricsKey = "";
                 currentLyrics = LyricsService.LyricsData.NONE;
-                updateBottomHint(false);
-                lyricsView.setModeAmbient(st.title + (st.artist.isEmpty() ? "" : "  ·  " + st.artist));
+                lyricsView.setModeAmbient(st.title + (st.artist.isEmpty() ? "" : " · " + st.artist));
             } else {
                 String trackId = AirAudioService.getCurrentTrackId();
                 String realTitle = !AirAudioService.getCurrentTrackTitle().isEmpty()
@@ -630,17 +996,13 @@ public final class NowPlayingOverlay {
                         ? AirAudioService.getCurrentTrackArtist()
                         : (AirAudioService.isBufferingNow() ? "" : st.artist);
 
-                // Never trigger a bogus search while buffering has no trackId or artist yet
-                if (trackId.isEmpty() && AirAudioService.isBufferingNow()) {
-                    return;
-                }
+                if (trackId.isEmpty() && AirAudioService.isBufferingNow()) return;
 
                 String key = LyricsService.cacheKey(trackId, realTitle, realArtist);
                 if (!key.equals(lastLyricsKey)) {
                     lastLyricsKey = key;
                     currentLyrics = LyricsService.LyricsData.NONE;
                     lyricsLoading = true;
-                    updateBottomHint(false);
                     lyricsView.setLoading(true);
                     final String reqKey = key;
                     LyricsService.fetchAsync(prefs, realTitle, realArtist,
@@ -649,13 +1011,10 @@ public final class NowPlayingOverlay {
                                 if (!reqKey.equals(lastLyricsKey)) return;
                                 lyricsLoading = false;
                                 currentLyrics = data;
-                                updateBottomHint(data.found && data.synced);
                                 if (data.found) {
                                     lyricsView.setLyrics(data, prefs.getTrackLyricOffsetMs(reqKey));
                                 } else {
-                                    lyricsView.setModeAmbient(I18n.t(
-                                            "Текст для этого трека не найден",
-                                            "No lyrics found for this track"));
+                                    lyricsView.setModeAmbient(I18n.t("Текст не найден", "No lyrics available"));
                                 }
                             });
                 }
@@ -675,19 +1034,82 @@ public final class NowPlayingOverlay {
                 int trackW = progressTrack.getWidth();
                 if (trackW > 0) {
                     float frac = Math.max(0f, Math.min(1f, (float) pos / dur));
+                    int nw = Math.max(Ui.dp(getContext(), 2), Math.round(trackW * frac));
                     LayoutParams flp = (LayoutParams) progressFill.getLayoutParams();
-                    int nw = Math.max(Ui.dp(getContext(), 4), Math.round(trackW * frac));
                     if (flp.width != nw) {
                         flp.width = nw;
                         progressFill.setLayoutParams(flp);
                     }
+                    int thumbHalf = Ui.dp(getContext(), 5);
+                    scrubberThumb.setTranslationX(Math.max(0, Math.min(trackW - thumbHalf * 2, nw - thumbHalf)));
                 }
             }
-            if (currentLyrics.found && currentLyrics.synced && !lyricsLoading) {
-                lyricsView.updatePlaybackPosition(pos, dur);
-            } else {
-                lyricsView.invalidate();
+            if (activeTab == TAB_LYRICS) {
+                if (currentLyrics.found && currentLyrics.synced && !lyricsLoading) {
+                    lyricsView.updatePlaybackPosition(pos, dur);
+                } else {
+                    lyricsView.invalidate();
+                }
             }
+        }
+
+        private static StateListDrawable makeRowSelector(Context ctx, boolean subtleActive) {
+            float r = Ui.dpf(ctx, 10);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setCornerRadius(r);
+            normal.setColor(subtleActive ? 0x16FFFFFF : 0x0AFFFFFF);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setCornerRadius(r);
+            focused.setColor(TEXT_PRI);
+            StateListDrawable sld = new StateListDrawable();
+            sld.addState(new int[]{android.R.attr.state_focused}, focused);
+            sld.addState(new int[]{android.R.attr.state_pressed}, focused);
+            sld.addState(new int[]{}, normal);
+            return sld;
+        }
+
+        private static StateListDrawable makePresetChipBg(Context ctx, boolean selected) {
+            float r = Ui.dpf(ctx, 8);
+            GradientDrawable normal = new GradientDrawable();
+            normal.setCornerRadius(r);
+            normal.setColor(selected ? Ui.COLOR_YM_YELLOW : 0x16FFFFFF);
+            GradientDrawable focused = new GradientDrawable();
+            focused.setCornerRadius(r);
+            focused.setColor(TEXT_PRI);
+            StateListDrawable sld = new StateListDrawable();
+            sld.addState(new int[]{android.R.attr.state_focused}, focused);
+            sld.addState(new int[]{android.R.attr.state_pressed}, focused);
+            sld.addState(new int[]{}, normal);
+            return sld;
+        }
+
+        private static String nextIn(String cur, String[] list) {
+            for (int i = 0; i < list.length; i++) {
+                if (list[i].equals(cur)) return list[(i + 1) % list.length];
+            }
+            return list[0];
+        }
+
+        private static String waveMoodLabel(String m) {
+            if ("active".equals(m)) return I18n.t("Бодрое", "Energetic");
+            if ("fun".equals(m)) return I18n.t("Весёлое", "Upbeat");
+            if ("calm".equals(m)) return I18n.t("Спокойное", "Calm");
+            if ("sad".equals(m)) return I18n.t("Грустное", "Sad");
+            return I18n.t("Любое", "Any");
+        }
+
+        private static String waveDivLabel(String d) {
+            if ("favorite".equals(d)) return I18n.t("Любимое", "Favorites");
+            if ("discover".equals(d)) return I18n.t("Незнакомое", "Discovery");
+            if ("popular".equals(d)) return I18n.t("Популярное", "Popular");
+            return I18n.t("Обычный", "Balanced");
+        }
+
+        private static String waveLangLabel(String l) {
+            if ("russian".equals(l)) return I18n.t("Русский", "Russian");
+            if ("not-russian".equals(l)) return I18n.t("Иностранный", "Foreign");
+            if ("without-words".equals(l)) return I18n.t("Без слов", "Instrumental");
+            return I18n.t("Любой", "Any");
         }
 
         private static String formatMs(long ms) {
@@ -697,86 +1119,35 @@ public final class NowPlayingOverlay {
     }
 
     /**
-     * Living cover-art color mesh backdrop: 3 slowly orbiting radial color clouds on pitch obsidian.
+     * Genuine softly blurred album artwork backdrop under a calm deep graphite cinema veil.
+     * Zero AI blobs, 9 KB blurred bitmap, 0% CPU after smooth 480ms crossfade.
      */
-    private static final class CoverMeshBackdropView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int[] stops3 = new int[3];
-        private final float[] pos3 = {0f, 0.52f, 1f};
+    private static final class BlurredArtBackdropView extends View {
+        private Bitmap sourceRef;
+        private Bitmap prevBlur;
+        private Bitmap currBlur;
+        private long fadeStartMs;
+        private static final long FADE_MS = 480L;
 
-        private float c1R = 24, c1G = 148, c1B = 112;
-        private float c2R = 45, c2G = 72, c2B = 160;
-        private float c3R = 165, c3G = 105, c3B = 55;
+        private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Paint veilPaint = new Paint();
+        private final Rect srcRect = new Rect();
+        private final Rect dstRect = new Rect();
+        private int lastH = -1;
 
-        private float t1R = 24, t1G = 148, t1B = 112;
-        private float t2R = 45, t2G = 72, t2B = 160;
-        private float t3R = 165, t3G = 105, t3B = 55;
-
-        private final long startMs = SystemClock.uptimeMillis();
-        private boolean running;
-        private final Runnable ticker = new Runnable() {
-            @Override
-            public void run() {
-                if (!running) return;
-                invalidate();
-                postDelayed(this, 42L);
-            }
-        };
-
-        CoverMeshBackdropView(Context ctx) {
+        BlurredArtBackdropView(Context ctx) {
             super(ctx);
             setWillNotDraw(false);
         }
 
-        void setRunning(boolean r) {
-            running = r;
-            removeCallbacks(ticker);
-            if (r) post(ticker);
-        }
-
-        int setArtwork(Bitmap bmp) {
-            if (bmp == null || bmp.isRecycled()) {
-                int acc = Ui.COLOR_ACCENT;
-                t1R = Color.red(acc); t1G = Color.green(acc); t1B = Color.blue(acc);
-                t2R = 48; t2G = 72; t2B = 168;
-                t3R = 140; t3G = 96; t3B = 52;
-                return acc;
-            }
-            try {
-                Bitmap tiny = Bitmap.createScaledBitmap(bmp, 8, 8, true);
-                int[] px = new int[64];
-                tiny.getPixels(px, 0, 8, 0, 0, 8, 8);
-                tiny.recycle();
-                int best1 = pickVibrant(px, 0, 22);
-                int best2 = pickVibrant(px, 22, 44);
-                int best3 = pickVibrant(px, 44, 64);
-                t1R = Color.red(best1); t1G = Color.green(best1); t1B = Color.blue(best1);
-                t2R = Color.red(best2); t2G = Color.green(best2); t2B = Color.blue(best2);
-                t3R = Color.red(best3); t3G = Color.green(best3); t3B = Color.blue(best3);
-                return best1;
-            } catch (Throwable ignored) {
-                return Ui.COLOR_ACCENT;
-            }
-        }
-
-        private static int pickVibrant(int[] px, int from, int to) {
-            int best = Ui.COLOR_ACCENT;
-            int bestScore = -1;
-            for (int i = from; i < to && i < px.length; i++) {
-                int r = (px[i] >>> 16) & 0xFF;
-                int g = (px[i] >>> 8) & 0xFF;
-                int b = px[i] & 0xFF;
-                int max = Math.max(r, Math.max(g, b));
-                int min = Math.min(r, Math.min(g, b));
-                if (max < 35) continue;
-                int sat = max - min;
-                int score = sat * 2 + (max < 230 ? 40 : 0);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = Color.rgb(r, g, b);
-                }
-            }
-            return best;
+        void setArtwork(Bitmap bmp) {
+            if (bmp == sourceRef) return;
+            sourceRef = bmp;
+            Bitmap blurred = Ui.createBlurredBackdrop(bmp);
+            prevBlur = currBlur;
+            currBlur = blurred;
+            fadeStartMs = SystemClock.uptimeMillis();
+            invalidate();
         }
 
         @Override
@@ -784,45 +1155,53 @@ public final class NowPlayingOverlay {
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            c1R += (t1R - c1R) * 0.08f; c1G += (t1G - c1G) * 0.08f; c1B += (t1B - c1B) * 0.08f;
-            c2R += (t2R - c2R) * 0.08f; c2G += (t2G - c2G) * 0.08f; c2B += (t2B - c2B) * 0.08f;
-            c3R += (t3R - c3R) * 0.08f; c3G += (t3G - c3G) * 0.08f; c3B += (t3B - c3B) * 0.08f;
+            c.drawColor(0xFF0B0B0E);
+            dstRect.set(0, 0, w, h);
 
-            c.drawColor(0xFF06070B);
-            float t = (SystemClock.uptimeMillis() - startMs) * 0.00045f;
+            float t = Math.min(1f, (SystemClock.uptimeMillis() - fadeStartMs) / (float) FADE_MS);
+            if (prevBlur != null && !prevBlur.isRecycled() && t < 1f) {
+                bmpPaint.setAlpha(Math.round((1f - t) * 255f));
+                drawCenterCrop(c, prevBlur, w, h);
+            }
+            if (currBlur != null && !currBlur.isRecycled()) {
+                bmpPaint.setAlpha(Math.round(t * 255f));
+                drawCenterCrop(c, currBlur, w, h);
+            }
+            bmpPaint.setAlpha(255);
 
-            drawCloud(c, w * (0.24f + 0.08f * (float) Math.sin(t)),
-                    h * (0.34f + 0.09f * (float) Math.cos(t * 0.8f)),
-                    w * 0.62f, (int) c1R, (int) c1G, (int) c1B, 96);
-            drawCloud(c, w * (0.76f + 0.07f * (float) Math.cos(t * 0.9f)),
-                    h * (0.64f + 0.08f * (float) Math.sin(t * 1.1f)),
-                    w * 0.58f, (int) c2R, (int) c2G, (int) c2B, 82);
-            drawCloud(c, w * (0.50f + 0.10f * (float) Math.sin(t * 0.65f + 2f)),
-                    h * (0.18f + 0.06f * (float) Math.cos(t * 0.7f)),
-                    w * 0.46f, (int) c3R, (int) c3G, (int) c3B, 56);
+            // Deep graphite cinema readability veil (keeps typography razor-legible on any bright album cover)
+            if (lastH != h) {
+                lastH = h;
+                veilPaint.setShader(new LinearGradient(0, 0, 0, h,
+                        new int[]{0xC80B0B0E, 0xCC0C0C10, 0xEA0A0A0D},
+                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            }
+            c.drawRect(0, 0, w, h, veilPaint);
+
+            if (t < 1f) {
+                postInvalidateOnAnimation();
+            } else if (prevBlur != null) {
+                prevBlur = null;
+            }
         }
 
-        private void drawCloud(Canvas c, float cx, float cy, float rad, int r, int g, int b, int peakA) {
-            paint.setColor(0xFFFFFFFF);
-            stops3[0] = Color.argb(peakA, clamp(r), clamp(g), clamp(b));
-            stops3[1] = Color.argb(peakA / 3, clamp(r), clamp(g), clamp(b));
-            stops3[2] = 0x00000000;
-            paint.setShader(new RadialGradient(cx, cy, rad, stops3, pos3, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, getWidth(), getHeight(), paint);
+        private void drawCenterCrop(Canvas c, Bitmap b, int w, int h) {
+            int bw = b.getWidth(), bh = b.getHeight();
+            float scale = Math.max((float) w / bw, (float) h / bh);
+            int cropW = Math.round(w / scale);
+            int cropH = Math.round(h / scale);
+            int ox = Math.max(0, (bw - cropW) / 2);
+            int oy = Math.max(0, (bh - cropH) / 2);
+            srcRect.set(ox, oy, Math.min(bw, ox + cropW), Math.min(bh, oy + cropH));
+            c.drawBitmap(b, srcRect, dstRect, bmpPaint);
         }
-
-        private static int clamp(int v) { return Math.max(0, Math.min(255, v)); }
     }
 
     /**
-     * Studio-grade Cover Media Stage:
-     * - Soft colored ambient under-glow behind the rounded studio frame
-     * - 400x400 ARGB_8888 sharp album art with subtle top glass bevel & diagonal studio sheen
-     * - Hardware-accelerated muted looping Yandex Music animated video cover ("Canvas" / backgroundVideoUri)
-     *   center-cropped cleanly with smooth crossfade and zero memory leaks on 1 GB RAM TVs
+     * Pure studio cover artwork container + muted looping Yandex Music animated video canvas.
+     * No AI diagonal sheen, no neon glow aura — just real material, crisp hairline, natural elevation.
      */
     private static final class CoverMediaStage extends FrameLayout implements TextureView.SurfaceTextureListener {
-        private final CoverGlowView glowView;
         private final LargeCoverView coverView;
         private final TextureView videoView;
 
@@ -837,46 +1216,35 @@ public final class NowPlayingOverlay {
 
         CoverMediaStage(Context ctx) {
             super(ctx);
-            setClipChildren(false);
-            setClipToPadding(false);
-
-            int glowPad = Ui.dp(ctx, 6);
-            final float radius = Ui.dpf(ctx, 18);
-
-            // Outer ambient under-glow
-            glowView = new CoverGlowView(ctx);
-            addView(glowView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-            // Rounded studio frame clipping both HD cover & looping video canvas identically
-            FrameLayout mediaFrame = new FrameLayout(ctx);
-            mediaFrame.setOutlineProvider(new ViewOutlineProvider() {
+            final float radius = Ui.dpf(ctx, 14);
+            setOutlineProvider(new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline outline) {
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
                 }
             });
-            mediaFrame.setClipToOutline(true);
-            mediaFrame.setElevation(Ui.dpf(ctx, 12));
-            LayoutParams mfLp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
-            mfLp.setMargins(glowPad, glowPad, glowPad, glowPad);
-            addView(mediaFrame, mfLp);
+            setClipToOutline(true);
+            setElevation(Ui.dpf(ctx, 10));
 
             coverView = new LargeCoverView(ctx);
-            mediaFrame.addView(coverView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            addView(coverView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
             videoView = new TextureView(ctx);
             videoView.setAlpha(0f);
             videoView.setVisibility(View.GONE);
             videoView.setSurfaceTextureListener(this);
-            mediaFrame.addView(videoView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            addView(videoView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            // Top glass specular bevel & crisp border rim rendered above both static art & video canvas
-            CoverRimOverlay rimOverlay = new CoverRimOverlay(ctx, radius);
-            mediaFrame.addView(rimOverlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            View hairline = new View(ctx);
+            GradientDrawable hb = new GradientDrawable();
+            hb.setCornerRadius(radius);
+            hb.setColor(0x00000000);
+            hb.setStroke(Math.max(1, Ui.dp(ctx, 0.8f)), BORDER_HAIR);
+            hairline.setBackground(hb);
+            addView(hairline, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
 
-        void setMedia(Bitmap bmp, String videoUri, int accent, boolean playing) {
-            glowView.setGlowColor(accent);
+        void setMedia(Bitmap bmp, String videoUri, boolean playing) {
             coverView.setArtwork(bmp);
             wantPlaying = playing;
 
@@ -894,11 +1262,8 @@ public final class NowPlayingOverlay {
                 }
             } else if (videoPlayer != null && videoPrepared) {
                 try {
-                    if (playing && !videoPlayer.isPlaying()) {
-                        videoPlayer.start();
-                    } else if (!playing && videoPlayer.isPlaying()) {
-                        videoPlayer.pause();
-                    }
+                    if (playing && !videoPlayer.isPlaying()) videoPlayer.start();
+                    else if (!playing && videoPlayer.isPlaying()) videoPlayer.pause();
                 } catch (Throwable ignored) {}
             }
         }
@@ -924,16 +1289,16 @@ public final class NowPlayingOverlay {
                 mp.setVolume(0f, 0f);
                 mp.setLooping(true);
                 mp.setDataSource(targetUri);
-                mp.setOnVideoSizeChangedListener((p, width, height) -> {
+                mp.setOnVideoSizeChangedListener((p, w, h) -> {
                     if (p != videoPlayer) return;
-                    videoW = width;
-                    videoH = height;
-                    applyCenterCropTransform();
+                    videoW = w;
+                    videoH = h;
+                    applyCenterCrop();
                 });
                 mp.setOnInfoListener((p, what, extra) -> {
                     if (p == videoPlayer && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                         videoView.animate().cancel();
-                        videoView.animate().alpha(1f).setDuration(420).setInterpolator(Ui.CINEMA_EASE).start();
+                        videoView.animate().alpha(1f).setDuration(380).setInterpolator(Ui.CINEMA_EASE).start();
                     }
                     return false;
                 });
@@ -947,7 +1312,7 @@ public final class NowPlayingOverlay {
                     p.setLooping(true);
                     videoW = p.getVideoWidth();
                     videoH = p.getVideoHeight();
-                    applyCenterCropTransform();
+                    applyCenterCrop();
                     if (wantPlaying) {
                         try { p.start(); } catch (Throwable ignored) {}
                     }
@@ -979,77 +1344,32 @@ public final class NowPlayingOverlay {
             }
         }
 
-        private void applyCenterCropTransform() {
-            float vw = videoView.getWidth();
-            float vh = videoView.getHeight();
+        private void applyCenterCrop() {
+            float vw = videoView.getWidth(), vh = videoView.getHeight();
             if (vw <= 0 || vh <= 0 || videoW <= 0 || videoH <= 0) return;
-            float vidAspect = (float) videoW / (float) videoH;
-            float viewAspect = vw / vh;
+            float vidA = (float) videoW / videoH;
+            float viewA = vw / vh;
             float sx = 1f, sy = 1f;
-            if (vidAspect > viewAspect) {
-                sx = vidAspect / viewAspect;
-            } else {
-                sy = viewAspect / vidAspect;
-            }
+            if (vidA > viewA) sx = vidA / viewA; else sy = viewA / vidA;
             Matrix m = new Matrix();
             m.setScale(sx, sy, vw * 0.5f, vh * 0.5f);
             videoView.setTransform(m);
         }
 
-        @Override
-        public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+        @Override public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) {
             surfaceReady = true;
-            if (videoSurface != null) {
-                try { videoSurface.release(); } catch (Throwable ignored) {}
-            }
-            videoSurface = new Surface(surface);
+            if (videoSurface != null) { try { videoSurface.release(); } catch (Throwable ignored) {} }
+            videoSurface = new Surface(s);
             if (!currentVideoUri.isEmpty()) startVideoPlayer();
         }
-
-        @Override
-        public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
-            applyCenterCropTransform();
-        }
-
-        @Override
-        public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) { applyCenterCrop(); }
+        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) {
             surfaceReady = false;
             stopVideoPlayer();
-            if (videoSurface != null) {
-                try { videoSurface.release(); } catch (Throwable ignored) {}
-                videoSurface = null;
-            }
+            if (videoSurface != null) { try { videoSurface.release(); } catch (Throwable ignored) {} videoSurface = null; }
             return true;
         }
-
-        @Override
-        public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
-    }
-
-    private static final class CoverGlowView extends View {
-        private int glowColor = Ui.COLOR_ACCENT;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        CoverGlowView(Context ctx) {
-            super(ctx);
-            setWillNotDraw(false);
-        }
-
-        void setGlowColor(int color) {
-            this.glowColor = color;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            paint.setShader(new RadialGradient(w * 0.5f, h * 0.55f, w * 0.55f,
-                    Color.argb(105, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)),
-                    0x00000000, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, paint);
-            paint.setShader(null);
-        }
+        @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {}
     }
 
     private static final class LargeCoverView extends View {
@@ -1078,25 +1398,17 @@ public final class NowPlayingOverlay {
                 int bw = artwork.getWidth(), bh = artwork.getHeight();
                 int sq = Math.min(bw, bh);
                 src.set((bw - sq) / 2, (bh - sq) / 2, (bw + sq) / 2, (bh + sq) / 2);
-                paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xFFFFFFFF);
                 c.drawBitmap(artwork, src, dst, paint);
-
-                // Subtle bottom studio depth shadow for crisp framing
-                paint.setShader(new LinearGradient(0, h * 0.72f, 0, h,
-                        0x00000000, 0x38000000, Shader.TileMode.CLAMP));
-                c.drawRect(dst, paint);
-                paint.setShader(null);
             } else {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setShader(new LinearGradient(0, 0, w, h, 0xFF1C212D, 0xFF0E1017, Shader.TileMode.CLAMP));
+                paint.setColor(0xFF18181D);
                 c.drawRect(dst, paint);
-                paint.setShader(null);
-                float cx = w * 0.5f, cy = h * 0.5f, s = w * 0.36f;
-                paint.setColor(0xAAFFFFFF);
+                float cx = w * 0.5f, cy = h * 0.5f, s = w * 0.34f;
+                paint.setColor(0x55FFFFFF);
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Ui.dpf(getContext(), 4f));
+                paint.setStrokeWidth(Ui.dpf(getContext(), 3.2f));
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 c.drawLine(cx - s * 0.14f, cy + s * 0.24f, cx - s * 0.14f, cy - s * 0.30f, paint);
                 c.drawLine(cx + s * 0.28f, cy + s * 0.16f, cx + s * 0.28f, cy - s * 0.36f, paint);
@@ -1108,108 +1420,55 @@ public final class NowPlayingOverlay {
         }
     }
 
-    private static final class CoverRimOverlay extends View {
-        private final float radius;
-        private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rimRect = new RectF();
-
-        CoverRimOverlay(Context ctx, float radius) {
-            super(ctx);
-            this.radius = radius;
-            setWillNotDraw(false);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(Math.max(1.2f, Ui.dpf(ctx, 1.2f)));
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            // Delicate top-left diagonal Apple TV studio glass specular sheen
-            sheenPaint.setShader(new LinearGradient(0, 0, w * 0.72f, h * 0.52f,
-                    new int[]{0x2CFFFFFF, 0x0BFFFFFF, 0x00FFFFFF},
-                    new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h * 0.58f, sheenPaint);
-            sheenPaint.setShader(null);
-
-            // Top-lit frosted glass border bevel
-            float inset = rimPaint.getStrokeWidth() * 0.5f;
-            rimRect.set(inset, inset, w - inset, h - inset);
-            rimPaint.setShader(new LinearGradient(0, 0, 0, h,
-                    0x58FFFFFF, 0x16FFFFFF, Shader.TileMode.CLAMP));
-            c.drawRoundRect(rimRect, radius, radius, rimPaint);
-            rimPaint.setShader(null);
-        }
-    }
-
     /**
-     * Slender 28-bar vertical Cinema Spectrum Equalizer:
-     * - Crisp vertical columns with natural frequency envelope (sub-bass -> mids -> highs)
-     * - Dynamically shaped by the active 5-band hardware EQ preset
-     * - Floating peak-hold caps with smooth gravity falloff, 0% CPU when paused or closed
+     * Genuine 5-band Equalizer Frequency Response Curve chart (60 Hz - 14 kHz).
+     * Clean studio instrumentation on a quiet hairline grid — real data, zero fake noise.
      */
-    private static final class SpectrumEqualizerView extends View {
-        private static final int BARS = 28;
-        private static final float[][] PRESET_CURVE = {
-                {0.82f, 0.90f, 0.94f, 0.88f, 0.78f}, // Flat
-                {1.28f, 1.12f, 0.78f, 0.84f, 0.90f}, // Bass
-                {0.58f, 0.88f, 1.24f, 1.12f, 0.80f}, // Vocal
-                {0.44f, 0.64f, 0.96f, 0.84f, 0.56f}, // Night
-                {1.20f, 0.96f, 0.72f, 1.04f, 1.20f}, // Club
-                {1.08f, 0.86f, 0.70f, 1.08f, 1.22f}  // Rock
+    private static final class EqCurveView extends View {
+        private static final float[][] CURVES = {
+                {0f, 0f, 0f, 0f, 0f},               // Flat
+                {0.82f, 0.56f, 0.10f, 0.18f, 0.28f},// Bass
+                {-0.28f, 0.20f, 0.72f, 0.58f, 0.22f},// Vocal
+                {-0.62f, -0.22f, 0.42f, 0.26f, -0.20f},// Night
+                {0.72f, 0.40f, -0.14f, 0.42f, 0.68f},// Club
+                {0.56f, 0.20f, -0.20f, 0.44f, 0.66f} // Rock
         };
+        private static final String[] LABELS = {"60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц"};
 
-        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint peakPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF barRect = new RectF();
-        private final float[] levels = new float[BARS];
-        private final float[] peaks = new float[BARS];
-        private int accentColor = Ui.COLOR_ACCENT;
-        private int eqPreset = Prefs.EQ_FLAT;
-        private boolean playing;
-        private final long t0 = SystemClock.uptimeMillis();
-        private final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                if (!playing) return;
-                invalidate();
-                postDelayed(this, 36L);
-            }
-        };
+        private int preset = 0;
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint lblPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Path curvePath = new Path();
+        private final RectF box = new RectF();
 
-        SpectrumEqualizerView(Context ctx) {
+        EqCurveView(Context ctx) {
             super(ctx);
             setWillNotDraw(false);
+            bgPaint.setColor(0x10FFFFFF);
+            gridPaint.setStyle(Paint.Style.STROKE);
+            gridPaint.setColor(0x16FFFFFF);
+            gridPaint.setStrokeWidth(Math.max(1f, Ui.dpf(ctx, 0.8f)));
+
+            linePaint.setStyle(Paint.Style.STROKE);
+            linePaint.setColor(Ui.COLOR_YM_YELLOW);
+            linePaint.setStrokeWidth(Ui.dpf(ctx, 2.0f));
+            linePaint.setStrokeCap(Paint.Cap.ROUND);
+
+            dotPaint.setStyle(Paint.Style.FILL);
+            dotPaint.setColor(Ui.COLOR_YM_YELLOW);
+
+            lblPaint.setTypeface(Ui.FONT_REGULAR);
+            lblPaint.setTextSize(Ui.dpf(ctx, 10f));
+            lblPaint.setColor(TEXT_MUTED);
+            lblPaint.setTextAlign(Paint.Align.CENTER);
         }
 
-        void setPlaying(boolean play) {
-            if (this.playing != play) {
-                this.playing = play;
-                removeCallbacks(tick);
-                if (play) post(tick);
-                invalidate();
-            }
-        }
-
-        void setAccentColor(int color) {
-            this.accentColor = color;
+        void setPreset(int p) {
+            this.preset = (p < 0 || p >= CURVES.length) ? 0 : p;
             invalidate();
-        }
-
-        void setEqPreset(int preset) {
-            this.eqPreset = (preset < 0 || preset >= PRESET_CURVE.length) ? 0 : preset;
-            invalidate();
-        }
-
-        private float curveGainForBar(int barIdx) {
-            float[] c = PRESET_CURVE[eqPreset];
-            float pos = ((float) barIdx / (BARS - 1)) * 4f;
-            int i0 = Math.max(0, Math.min(4, (int) Math.floor(pos)));
-            int i1 = Math.max(0, Math.min(4, i0 + 1));
-            float frac = pos - i0;
-            return c[i0] + (c[i1] - c[i0]) * frac;
         }
 
         @Override
@@ -1217,70 +1476,51 @@ public final class NowPlayingOverlay {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float t = (SystemClock.uptimeMillis() - t0) * 0.0056f;
-            float slotW = w / BARS;
-            float bw = Math.min(Ui.dpf(getContext(), 4.2f), slotW * 0.48f);
-            float padX = (slotW - bw) * 0.5f;
-            float rad = bw * 0.48f;
-            float capH = Ui.dpf(getContext(), 2.0f);
-            float minBarH = Ui.dpf(getContext(), 3.2f);
-            float usableH = Math.max(minBarH, h - capH - Ui.dpf(getContext(), 3f));
+            float r = Ui.dpf(getContext(), 10);
+            box.set(0, 0, w, h);
+            c.drawRoundRect(box, r, r, bgPaint);
 
-            int r = Color.red(accentColor), g = Color.green(accentColor), b = Color.blue(accentColor);
-            // Brighten very dark cover accents slightly so bars remain luminous on obsidian mesh
-            int maxCh = Math.max(r, Math.max(g, b));
-            if (maxCh < 120) {
-                float boost = 140f / Math.max(30f, maxCh);
-                r = Math.min(255, Math.round(r * boost));
-                g = Math.min(255, Math.round(g * boost));
-                b = Math.min(255, Math.round(b * boost));
+            float padL = Ui.dpf(getContext(), 28);
+            float padR = Ui.dpf(getContext(), 28);
+            float padT = Ui.dpf(getContext(), 14);
+            float padB = Ui.dpf(getContext(), 24);
+            float midY = padT + (h - padT - padB) * 0.5f;
+            float ampY = (h - padT - padB) * 0.42f;
+            float spanX = w - padL - padR;
+
+            // Quiet 0 dB center hairline
+            c.drawLine(padL, midY, w - padR, midY, gridPaint);
+
+            float[] curve = CURVES[preset];
+            float[] xs = new float[5];
+            float[] ys = new float[5];
+            for (int i = 0; i < 5; i++) {
+                xs[i] = padL + (spanX * i / 4f);
+                ys[i] = midY - curve[i] * ampY;
+                c.drawLine(xs[i], padT, xs[i], h - padB, gridPaint);
+                c.drawText(LABELS[i], xs[i], h - Ui.dpf(getContext(), 8), lblPaint);
             }
-            int baseCol = Color.argb(230, r, g, b);
-            barPaint.setShader(new LinearGradient(0, h, 0, 0, baseCol, 0xF5FFFFFF, Shader.TileMode.CLAMP));
 
-            for (int i = 0; i < BARS; i++) {
-                float target;
-                if (playing) {
-                    // Distinct per-band harmonic peaks so adjacent bars visibly dance at varied heights
-                    float w1 = (float) Math.sin(t * (1.15f + (i % 7) * 0.24f) + i * 1.13f);
-                    float w2 = (float) Math.cos(t * (2.05f + ((i * 3) % 5) * 0.27f) - i * 0.87f);
-                    float pulse = 0.5f + 0.5f * (float) Math.sin(t * 1.85f - i * 0.22f);
-                    float energy = Math.abs(w1 * 0.56f + w2 * 0.44f);
-                    float shaped = 0.08f + 0.78f * (energy * energy * 0.55f + energy * 0.45f) * (0.45f + 0.55f * pulse);
-                    target = Math.min(0.98f, Math.max(0.08f, shaped * curveGainForBar(i)));
-                } else {
-                    target = 0.08f * curveGainForBar(i);
-                }
-
-                levels[i] += (target - levels[i]) * (playing ? 0.34f : 0.20f);
-                if (levels[i] >= peaks[i]) {
-                    peaks[i] = levels[i];
-                } else {
-                    peaks[i] = Math.max(levels[i], peaks[i] - 0.018f);
-                }
-
-                float x = i * slotW + padX;
-                float bh = Math.max(minBarH, usableH * levels[i]);
-                float top = h - bh;
-                barRect.set(x, top, x + bw, h);
-                c.drawRoundRect(barRect, rad, rad, barPaint);
-
-                if (playing && peaks[i] > 0.16f) {
-                    float py = Math.max(0f, h - usableH * peaks[i] - capH - Ui.dpf(getContext(), 2f));
-                    peakPaint.setColor(0xD8FFFFFF);
-                    barRect.set(x, py, x + bw, py + capH);
-                    c.drawRoundRect(barRect, capH * 0.5f, capH * 0.5f, peakPaint);
-                }
+            curvePath.reset();
+            curvePath.moveTo(xs[0], ys[0]);
+            for (int i = 0; i < 4; i++) {
+                float cx = (xs[i] + xs[i + 1]) * 0.5f;
+                curvePath.cubicTo(cx, ys[i], cx, ys[i + 1], xs[i + 1], ys[i + 1]);
             }
-            barPaint.setShader(null);
+            c.drawPath(curvePath, linePaint);
+
+            float dotR = Ui.dpf(getContext(), 3.2f);
+            for (int i = 0; i < 5; i++) {
+                c.drawCircle(xs[i], ys[i], dotR, dotPaint);
+            }
         }
     }
 
     /**
-     * Studio-precision 60 FPS time-synced karaoke lyrics canvas:
-     * - Official Yandex Music LRC + duration-verified LRCLIB + Enhanced LRC (<mm:ss.xx>) word timings
-     * - Direct audio-clock lock with Android TV latency compensation + live per-track & global sync calibration
-     * - Breathing 3-dot instrumental pulse before intro & during musical breaks + ambient clock fallback
+     * Studio-precision 60 FPS editorial karaoke lyrics canvas (Zero-Slop Typography):
+     * - Official Yandex Music LRC + Enhanced LRC (<mm:ss.xx>) + duration-verified LRCLIB
+     * - Direct audio-clock lock with Android TV latency compensation + per-track & global sync
+     * - Calm editorial ambient clock fallback (no pulsing green rings!)
      */
     private static final class SyncedLyricsView extends View {
         private static final long AUDIO_PIPELINE_LEAD_MS = 80L;
@@ -1292,7 +1532,6 @@ public final class NowPlayingOverlay {
         private final TextPaint badgePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint clockPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint subPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint hudBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint hudTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final RectF hudRect = new RectF();
@@ -1313,18 +1552,15 @@ public final class NowPlayingOverlay {
         private int trackOffsetMs = 0;
         private long syncHudUntilMs = 0L;
         private boolean playing;
-        private boolean manualMode;
-        private long manualUntilMs;
         private boolean loading;
         private String ambientSubtitle = "";
-        private final long startMs = SystemClock.uptimeMillis();
 
         SyncedLyricsView(Context ctx, Prefs prefs) {
             super(ctx);
             this.prefs = prefs;
             setWillNotDraw(false);
 
-            float activeSize = Ui.dpf(ctx, 21.5f);
+            float activeSize = Ui.dpf(ctx, 23f);
             activePaint.setTypeface(Ui.FONT_MEDIUM);
             activePaint.setTextSize(activeSize);
             activePaint.setColor(0xFFFFFFFF);
@@ -1334,33 +1570,30 @@ public final class NowPlayingOverlay {
             activeBasePaint.setColor(0xFFFFFFFF);
 
             dimPaint.setTypeface(Ui.FONT_MEDIUM);
-            dimPaint.setTextSize(Ui.dpf(ctx, 18.2f));
+            dimPaint.setTextSize(Ui.dpf(ctx, 19.5f));
             dimPaint.setColor(0xFFFFFFFF);
 
-            badgePaint.setTypeface(Ui.FONT_MEDIUM);
+            badgePaint.setTypeface(Ui.FONT_REGULAR);
             badgePaint.setTextSize(Ui.dpf(ctx, 11f));
             badgePaint.setTextAlign(Paint.Align.RIGHT);
 
             clockPaint.setTypeface(Ui.FONT_THIN);
-            clockPaint.setTextSize(Ui.dpf(ctx, 84f));
-            clockPaint.setColor(0xEBFFFFFF);
+            clockPaint.setTextSize(Ui.dpf(ctx, 78f));
+            clockPaint.setColor(0xE8F5F5F7);
             clockPaint.setTextAlign(Paint.Align.CENTER);
             clockPaint.setFontFeatureSettings("tnum");
 
             subPaint.setTypeface(Ui.FONT_REGULAR);
-            subPaint.setTextSize(Ui.dpf(ctx, 14f));
-            subPaint.setColor(0x88FFFFFF);
+            subPaint.setTextSize(Ui.dpf(ctx, 13.5f));
+            subPaint.setColor(TEXT_SEC);
             subPaint.setTextAlign(Paint.Align.CENTER);
 
-            ringPaint.setStyle(Paint.Style.STROKE);
-            ringPaint.setStrokeWidth(Ui.dpf(ctx, 1.2f));
-
             hudBgPaint.setStyle(Paint.Style.FILL);
-            hudBgPaint.setColor(0xD810131A);
+            hudBgPaint.setColor(0xE016161B);
 
             hudTextPaint.setTypeface(Ui.FONT_MEDIUM);
-            hudTextPaint.setTextSize(Ui.dpf(ctx, 12.2f));
-            hudTextPaint.setColor(0xFFFFFFFF);
+            hudTextPaint.setTextSize(Ui.dpf(ctx, 12f));
+            hudTextPaint.setColor(TEXT_PRI);
             hudTextPaint.setTextAlign(Paint.Align.RIGHT);
         }
 
@@ -1409,7 +1642,6 @@ public final class NowPlayingOverlay {
             }
             this.scrollY = 0f;
             this.targetScrollY = 0f;
-            this.manualMode = false;
             this.lastLayoutW = -1;
             rebuildLayouts(getWidth());
             invalidate();
@@ -1417,9 +1649,7 @@ public final class NowPlayingOverlay {
 
         void setTrackOffsetMs(int offsetMs, boolean showHud) {
             this.trackOffsetMs = offsetMs;
-            if (showHud) {
-                this.syncHudUntilMs = SystemClock.uptimeMillis() + 2600L;
-            }
+            if (showHud) this.syncHudUntilMs = SystemClock.uptimeMillis() + 2600L;
             if (data.found && data.synced) {
                 int idx = data.findActiveIndex(computeEffectivePosMs(AirAudioService.getPositionMs()));
                 this.activeIdx = Math.max(0, idx);
@@ -1435,24 +1665,12 @@ public final class NowPlayingOverlay {
             }
             this.trackDurationMs = durMs;
             if (!data.found || !data.synced) return;
-            if (manualMode && SystemClock.uptimeMillis() > manualUntilMs) {
-                manualMode = false;
-            }
             int idx = data.findActiveIndex(computeEffectivePosMs(posMs));
             int clamped = Math.max(0, idx);
-            if (!manualMode && clamped != activeIdx) {
+            if (clamped != activeIdx) {
                 activeIdx = clamped;
                 recomputeTargetScroll();
             }
-            invalidate();
-        }
-
-        void nudgeManualScroll(int dir) {
-            if (!data.found || data.lines.isEmpty()) return;
-            manualMode = true;
-            manualUntilMs = SystemClock.uptimeMillis() + 6000L;
-            activeIdx = Math.max(0, Math.min(data.lines.size() - 1, activeIdx + dir));
-            recomputeTargetScroll();
             invalidate();
         }
 
@@ -1469,9 +1687,7 @@ public final class NowPlayingOverlay {
                 if (effectivePosMs >= lastW.endMs) return 1f;
                 for (int w = 0; w < ln.words.size(); w++) {
                     LyricsService.WordTiming wt = ln.words.get(w);
-                    if (effectivePosMs < wt.startMs) {
-                        return (float) wt.charStart / (float) totalChars;
-                    }
+                    if (effectivePosMs < wt.startMs) return (float) wt.charStart / (float) totalChars;
                     if (effectivePosMs <= wt.endMs) {
                         float wf = wt.endMs > wt.startMs
                                 ? (float) (effectivePosMs - wt.startMs) / (float) (wt.endMs - wt.startMs) : 1f;
@@ -1496,21 +1712,21 @@ public final class NowPlayingOverlay {
             dimLayouts.clear();
             lineTops.clear();
 
-            int availW = Math.max(80, w - Ui.dp(getContext(), 20));
-            float gap = Ui.dpf(getContext(), 16);
+            int availW = Math.max(80, w - Ui.dp(getContext(), 16));
+            float gap = Ui.dpf(getContext(), 20);
             float y = 0f;
             for (LyricsService.LyricLine ln : data.lines) {
                 StaticLayout al = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), activePaint, availW)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 3), 1f)
+                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
                         .build();
                 StaticLayout abl = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), activeBasePaint, availW)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 3), 1f)
+                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
                         .build();
                 StaticLayout dl = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), dimPaint, availW)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 3), 1f)
+                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
                         .build();
                 lineTops.add(y);
                 activeLayouts.add(al);
@@ -1541,18 +1757,16 @@ public final class NowPlayingOverlay {
             if (w <= 0 || h <= 0) return;
 
             if (loading) {
-                subPaint.setColor(0x99FFFFFF);
-                c.drawText(I18n.t("Ищем синхронный текст…", "Fetching synced lyrics…"),
-                        w * 0.5f, h * 0.5f, subPaint);
+                subPaint.setColor(TEXT_MUTED);
+                c.drawText(I18n.t("Загружаем текст…", "Loading lyrics…"), w * 0.5f, h * 0.5f, subPaint);
                 return;
             }
 
             if (!data.found || activeLayouts.isEmpty()) {
-                drawAmbientClockStage(c, w, h);
+                drawEditorialAmbientClock(c, w, h);
                 return;
             }
 
-            // Audio-locked 60 FPS clock: reads live MediaPlayer position + sub-frame interpolation (0 drift!)
             long now = SystemClock.uptimeMillis();
             long rawPosMs = anchorPosMs;
             if (playing && data.synced) {
@@ -1565,7 +1779,7 @@ public final class NowPlayingOverlay {
             }
             long effectivePosMs = computeEffectivePosMs(rawPosMs);
             int trueActiveIdx = data.synced ? data.findActiveIndex(effectivePosMs) : activeIdx;
-            if (playing && data.synced && !manualMode) {
+            if (playing && data.synced) {
                 int clamped = Math.max(0, trueActiveIdx);
                 if (clamped != activeIdx) {
                     activeIdx = clamped;
@@ -1573,17 +1787,16 @@ public final class NowPlayingOverlay {
                 }
             }
 
-            // Smooth exponential glide toward active line
             boolean animating = false;
             float diff = targetScrollY - scrollY;
             if (Math.abs(diff) > 0.6f) {
-                scrollY += diff * 0.24f;
+                scrollY += diff * 0.22f;
                 animating = true;
             } else {
                 scrollY = targetScrollY;
             }
 
-            float padLeft = Ui.dpf(getContext(), 8);
+            float padLeft = Ui.dpf(getContext(), 4);
             float feather = Ui.dpf(getContext(), 22);
             boolean inGap = data.synced && playing && data.isInstrumentalGap(trueActiveIdx, effectivePosMs, trackDurationMs);
 
@@ -1598,21 +1811,18 @@ public final class NowPlayingOverlay {
                 if (y < fadeZone) edgeFade = Math.max(0f, y / fadeZone);
                 else if (bottom > h - fadeZone) edgeFade = Math.max(0f, (h - bottom) / fadeZone);
 
-                if (i == activeIdx && data.synced && !manualMode) {
+                if (i == activeIdx && data.synced) {
                     LyricsService.LyricLine ln = data.lines.get(i);
                     float progress = computeLineProgress(ln, i, effectivePosMs);
 
-                    int baseAlpha = Math.max(0, Math.min(255, Math.round(115f * edgeFade)));
+                    int baseAlpha = Math.max(0, Math.min(255, Math.round(105f * edgeFade)));
                     int litAlpha = Math.max(0, Math.min(255, Math.round(255f * edgeFade)));
 
                     c.save();
                     c.translate(padLeft, y);
-
-                    // 1. Draw unsung active line base in soft translucent silver
                     activeBasePaint.setAlpha(baseAlpha);
                     activeBaseLayouts.get(i).draw(c);
 
-                    // 2. Sweep pure white illuminated karaoke light left-to-right across each wrapped sub-line
                     int subCount = layout.getLineCount();
                     float totalW = 0f;
                     for (int r = 0; r < subCount; r++) totalW += Math.max(1f, layout.getLineWidth(r));
@@ -1649,11 +1859,10 @@ public final class NowPlayingOverlay {
                     c.restore();
 
                     if (playing && progress < 1f) animating = true;
-                    // Apple Music breathing 3-dot pulse during intro or instrumental breaks
                     if (inGap) {
                         float dotY = (trueActiveIdx < 0)
                                 ? (y - Ui.dpf(getContext(), 22))
-                                : (bottom + Ui.dpf(getContext(), 10));
+                                : (bottom + Ui.dpf(getContext(), 12));
                         if (dotY > Ui.dpf(getContext(), 10) && dotY < h - Ui.dpf(getContext(), 24)) {
                             float phase = (now % 1800L) / 1800f;
                             for (int d = 0; d < 3; d++) {
@@ -1661,9 +1870,9 @@ public final class NowPlayingOverlay {
                                         Math.sin((phase * 2.0 * Math.PI) - d * 0.9));
                                 activePaint.setShader(null);
                                 activePaint.setColor(0xFFFFFFFF);
-                                activePaint.setAlpha(Math.round(215 * p * edgeFade));
-                                c.drawCircle(padLeft + Ui.dpf(getContext(), 5 + d * 14), dotY,
-                                        Ui.dpf(getContext(), 3.2f + p * 0.9f), activePaint);
+                                activePaint.setAlpha(Math.round(180 * p * edgeFade));
+                                c.drawCircle(padLeft + Ui.dpf(getContext(), 4 + d * 13), dotY,
+                                        Ui.dpf(getContext(), 2.8f + p * 0.8f), activePaint);
                             }
                         }
                         animating = true;
@@ -1671,8 +1880,8 @@ public final class NowPlayingOverlay {
                 } else {
                     int dist = Math.abs(i - activeIdx);
                     float baseAlpha = !data.synced
-                            ? (dist == 0 ? 0.96f : (dist <= 2 ? 0.62f : 0.36f))
-                            : (dist == 0 ? 1.0f : (dist == 1 ? 0.42f : (dist == 2 ? 0.24f : 0.14f)));
+                            ? (dist == 0 ? 0.94f : (dist <= 2 ? 0.56f : 0.30f))
+                            : (dist == 0 ? 1.0f : (dist == 1 ? 0.36f : (dist == 2 ? 0.20f : 0.11f)));
                     int alpha = Math.max(0, Math.min(255, Math.round(255f * baseAlpha * edgeFade)));
                     if (alpha <= 4) continue;
 
@@ -1689,32 +1898,23 @@ public final class NowPlayingOverlay {
                 }
             }
 
-            // Quiet bottom-right sync badge (+ subtle offset tag if calibrated)
-            if (data.synced) {
-                badgePaint.setColor((0xB8 << 24) | (Ui.COLOR_ACCENT & 0x00FFFFFF));
-                String kind = data.wordSynced ? I18n.t("Пословный · ", "Word-sync · ") : I18n.t("Синхрон · ", "Synced · ");
-                int totalUserOff = trackOffsetMs + prefs.getLyricGlobalOffsetMs();
-                String offTag = totalUserOff != 0
-                        ? String.format(Locale.US, " (%+.2fс)", totalUserOff / 1000.0)
-                        : "";
-                c.drawText("● " + kind + data.source + offTag,
-                        w - Ui.dpf(getContext(), 4), h - Ui.dpf(getContext(), 6), badgePaint);
-            } else {
-                badgePaint.setColor(0x55FFFFFF);
-                c.drawText(I18n.t("Текст · ", "Lyrics · ") + data.source,
-                        w - Ui.dpf(getContext(), 4), h - Ui.dpf(getContext(), 6), badgePaint);
-            }
+            // Quiet muted source credit (zero neon dots)
+            badgePaint.setColor(0x52FFFFFF);
+            int totalUserOff = trackOffsetMs + prefs.getLyricGlobalOffsetMs();
+            String offTag = (data.synced && totalUserOff != 0)
+                    ? String.format(Locale.US, " (%+.2fс)", totalUserOff / 1000.0)
+                    : "";
+            c.drawText(data.source + offTag, w - Ui.dpf(getContext(), 4), h - Ui.dpf(getContext(), 4), badgePaint);
 
-            // Live transient Sync Nudge HUD pill when adjusting ▲ ▼
             if (now < syncHudUntilMs && data.synced) {
                 String hud = I18n.t("Синхрон: ", "Sync: ") + Prefs.formatSyncOffsetMs(trackOffsetMs);
                 float tw = hudTextPaint.measureText(hud);
                 float padH = Ui.dpf(getContext(), 12);
                 float pillH = Ui.dpf(getContext(), 28);
                 float right = w - Ui.dpf(getContext(), 4);
-                float bot = h - Ui.dpf(getContext(), 26);
+                float bot = h - Ui.dpf(getContext(), 24);
                 hudRect.set(right - tw - padH * 2f, bot - pillH, right, bot);
-                c.drawRoundRect(hudRect, pillH * 0.5f, pillH * 0.5f, hudBgPaint);
+                c.drawRoundRect(hudRect, Ui.dpf(getContext(), 8), Ui.dpf(getContext(), 8), hudBgPaint);
                 c.drawText(hud, right - padH, bot - Ui.dpf(getContext(), 9.5f), hudTextPaint);
                 animating = true;
             }
@@ -1724,33 +1924,21 @@ public final class NowPlayingOverlay {
             }
         }
 
-        private void drawAmbientClockStage(Canvas c, int w, int h) {
+        private void drawEditorialAmbientClock(Canvas c, int w, int h) {
             float cx = w * 0.5f;
-            float cy = h * 0.47f;
-            float t = (SystemClock.uptimeMillis() - startMs) * 0.0012f;
-
-            // Subtle breathing ambient rings behind the clock
-            int acc = Ui.COLOR_ACCENT;
-            for (int i = 0; i < 3; i++) {
-                float phase = (t * 0.35f + i * 0.33f) % 1f;
-                float r = Ui.dpf(getContext(), 76) + phase * Ui.dpf(getContext(), 96);
-                int alpha = Math.round((1f - phase) * 34f);
-                ringPaint.setColor(Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc)));
-                c.drawCircle(cx, cy, r, ringPaint);
-            }
-
+            float cy = h * 0.48f;
             String pat = prefs.isClock24h() ? "HH:mm" : "h:mm a";
             String nowTime = new SimpleDateFormat(pat, I18n.locale()).format(new Date());
             String dateStr = new SimpleDateFormat("EEEE, d MMMM", I18n.locale()).format(new Date());
             if (!dateStr.isEmpty()) {
                 dateStr = dateStr.substring(0, 1).toUpperCase(I18n.locale()) + dateStr.substring(1);
             }
-            c.drawText(nowTime, cx, cy + Ui.dpf(getContext(), 22), clockPaint);
-            subPaint.setColor(0xA6FFFFFF);
-            c.drawText(dateStr, cx, cy + Ui.dpf(getContext(), 54), subPaint);
+            c.drawText(nowTime, cx, cy + Ui.dpf(getContext(), 18), clockPaint);
+            subPaint.setColor(TEXT_SEC);
+            c.drawText(dateStr, cx, cy + Ui.dpf(getContext(), 48), subPaint);
             if (!ambientSubtitle.isEmpty()) {
-                subPaint.setColor(0x66FFFFFF);
-                c.drawText(ambientSubtitle, cx, cy + Ui.dpf(getContext(), 82), subPaint);
+                subPaint.setColor(TEXT_MUTED);
+                c.drawText(ambientSubtitle, cx, cy + Ui.dpf(getContext(), 72), subPaint);
             }
         }
     }

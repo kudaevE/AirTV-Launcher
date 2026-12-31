@@ -106,12 +106,20 @@ public final class YandexMusicApi {
         public final String ownerUid;
         public final String kind;
         public final String title;
+        public final String subtitle;
+        public final String coverUri;
         public final int trackCount;
 
         public PlaylistInfo(String ownerUid, String kind, String title, int trackCount) {
-            this.ownerUid = ownerUid;
-            this.kind = kind;
-            this.title = title;
+            this(ownerUid, kind, title, "", "", trackCount);
+        }
+
+        public PlaylistInfo(String ownerUid, String kind, String title, String subtitle, String coverUri, int trackCount) {
+            this.ownerUid = ownerUid != null ? ownerUid : "";
+            this.kind = kind != null ? kind : "";
+            this.title = title != null ? title : "";
+            this.subtitle = subtitle != null ? subtitle : "";
+            this.coverUri = coverUri != null ? coverUri : "";
             this.trackCount = trackCount;
         }
     }
@@ -240,7 +248,18 @@ public final class YandexMusicApi {
         return new WaveBatch(batchId, out);
     }
 
+    private static String utcNowIso() {
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return sdf.format(new java.util.Date(System.currentTimeMillis() + serverClockOffsetSec * 1000L));
+    }
+
     public static void sendWaveFeedback(String token, String batchId, String type, String trackFullId) {
+        sendWaveFeedback(token, batchId, type, trackFullId, -1.0);
+    }
+
+    public static void sendWaveFeedback(String token, String batchId, String type,
+                                        String trackFullId, double totalPlayedSeconds) {
         if (token == null || token.isEmpty() || type == null) return;
         try {
             String path = "/rotor/station/user:onyourwave/feedback";
@@ -249,9 +268,15 @@ public final class YandexMusicApi {
             }
             JSONObject body = new JSONObject();
             body.put("type", type);
-            body.put("timestamp", String.valueOf(System.currentTimeMillis() / 1000L));
+            body.put("timestamp", utcNowIso());
+            if ("radioStarted".equals(type)) {
+                body.put("from", "mobile-home-rup_main-radio-default");
+            }
             if (trackFullId != null && !trackFullId.isEmpty()) {
                 body.put("trackId", trackFullId);
+            }
+            if (totalPlayedSeconds >= 0.0 && ("trackFinished".equals(type) || "skip".equals(type))) {
+                body.put("totalPlayedSeconds", Math.round(totalPlayedSeconds * 10.0) / 10.0);
             }
             apiPostJson(token, path, body.toString());
         } catch (Exception ignored) {}
@@ -318,6 +343,110 @@ public final class YandexMusicApi {
         }
     }
 
+    public static boolean applyWaveSettings(String token, String moodEnergy, String diversity, String language) {
+        if (token == null || token.isEmpty()) return false;
+        try {
+            JSONObject body = new JSONObject();
+            body.put("type", "rotor");
+            body.put("moodEnergy", (moodEnergy != null && !moodEnergy.isEmpty()) ? moodEnergy : "all");
+            body.put("diversity", (diversity != null && !diversity.isEmpty()) ? diversity : "default");
+            body.put("language", (language != null && !language.isEmpty()) ? language : "any");
+            return apiPostJson(token, "/rotor/station/user:onyourwave/settings2", body.toString()) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean dislikeTrack(String token, String uid, String trackId, String batchId, String trackFullId) {
+        if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return false;
+        boolean ok = false;
+        try {
+            if (uid != null && !uid.isEmpty()) {
+                String form = "track-ids=" + URLEncoder.encode(trackId, "UTF-8");
+                ok = apiPostForm(token, "/users/" + uid + "/dislikes/tracks/add-multiple", form) != null;
+            }
+            if (batchId != null && !batchId.isEmpty()) {
+                sendWaveFeedback(token, batchId, "dislike", trackFullId);
+                ok = true;
+            }
+        } catch (Exception ignored) {}
+        return ok;
+    }
+
+    public static List<PlaylistInfo> fetchPersonalPlaylists(String token) {
+        List<PlaylistInfo> out = new ArrayList<>();
+        if (token == null || token.isEmpty()) return out;
+        try {
+            JSONObject root = apiGet(token, "/landing3?blocks=personal-playlists,chart");
+            if (root == null) return out;
+            JSONObject res = root.optJSONObject("result");
+            if (res == null) return out;
+            JSONArray blocks = res.optJSONArray("blocks");
+            if (blocks == null) return out;
+            for (int b = 0; b < blocks.length(); b++) {
+                JSONObject blk = blocks.optJSONObject(b);
+                if (blk == null) continue;
+                String bType = blk.optString("type", "");
+                JSONArray entities = blk.optJSONArray("entities");
+                if (entities == null) continue;
+                if ("personal-playlists".equals(bType)) {
+                    for (int i = 0; i < entities.length(); i++) {
+                        JSONObject ent = entities.optJSONObject(i);
+                        if (ent == null) continue;
+                        JSONObject data = ent.optJSONObject("data");
+                        if (data == null) continue;
+                        JSONObject pl = data.optJSONObject("data");
+                        if (pl == null) continue;
+                        PlaylistInfo info = parsePlaylistObject(pl, "", I18n.t("Для вас", "For you"));
+                        if (info != null) out.add(info);
+                    }
+                } else if ("chart".equals(bType)) {
+                    JSONObject data = blk.optJSONObject("data");
+                    if (data != null && data.optJSONObject("chart") != null) {
+                        PlaylistInfo ch = parsePlaylistObject(data.optJSONObject("chart"), "yamusic-top",
+                                I18n.t("Чарт Яндекс Музыки", "Top Chart"));
+                        if (ch != null) out.add(ch);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static PlaylistInfo parsePlaylistObject(JSONObject o, String fallbackUid, String defaultSub) {
+        if (o == null) return null;
+        String kind = o.optString("kind", "");
+        String title = o.optString("title", "").trim();
+        int count = o.optInt("trackCount", 0);
+        if (kind.isEmpty() || title.isEmpty()) return null;
+        String ownerUid = fallbackUid;
+        JSONObject owner = o.optJSONObject("owner");
+        if (owner != null && !owner.optString("uid", "").isEmpty()) {
+            ownerUid = owner.optString("uid", fallbackUid);
+        }
+        String cover = extractPlaylistCover(o);
+        String sub = count > 0
+                ? (count + I18n.t(" треков", " tracks"))
+                : (defaultSub != null ? defaultSub : "");
+        return new PlaylistInfo(ownerUid, kind, title, sub, cover, count);
+    }
+
+    private static String extractPlaylistCover(JSONObject o) {
+        if (o == null) return "";
+        JSONObject cov = o.optJSONObject("cover");
+        if (cov != null) {
+            String u = cov.optString("uri", "").trim();
+            if (!u.isEmpty()) return u;
+            JSONArray items = cov.optJSONArray("itemsUri");
+            if (items != null && items.length() > 0) {
+                String u0 = items.optString(0, "").trim();
+                if (!u0.isEmpty()) return u0;
+            }
+        }
+        String og = o.optString("ogImage", "").trim();
+        return og;
+    }
+
     public static List<PlaylistInfo> fetchPlaylists(String token, String uid) {
         List<PlaylistInfo> out = new ArrayList<>();
         if (token == null || token.isEmpty() || uid == null || uid.isEmpty()) return out;
@@ -329,16 +458,9 @@ public final class YandexMusicApi {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
                     if (o == null) continue;
-                    String kind = o.optString("kind", "");
-                    String title = o.optString("title", "");
-                    int count = o.optInt("trackCount", 0);
-                    String ownerUid = uid;
-                    JSONObject owner = o.optJSONObject("owner");
-                    if (owner != null && !owner.optString("uid", "").isEmpty()) {
-                        ownerUid = owner.optString("uid", uid);
-                    }
-                    if (!kind.isEmpty() && !title.isEmpty() && count > 0) {
-                        out.add(new PlaylistInfo(ownerUid, kind, title, count));
+                    PlaylistInfo info = parsePlaylistObject(o, uid, "");
+                    if (info != null && info.trackCount > 0) {
+                        out.add(info);
                     }
                 }
             }
@@ -392,6 +514,10 @@ public final class YandexMusicApi {
      * Resolves a trackId into a direct signed HTTPS MP3/AAC streaming URL playable by native MediaPlayer.
      */
     public static String resolveStreamUrl(String token, String trackId) {
+        return resolveStreamUrl(token, trackId, true);
+    }
+
+    public static String resolveStreamUrl(String token, String trackId, boolean highQuality) {
         if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return null;
         try {
             JSONObject info = apiGet(token, "/tracks/" + trackId + "/download-info");
@@ -408,7 +534,7 @@ public final class YandexMusicApi {
                 int bitrate = o.optInt("bitrateInKbps", 0);
                 String dlUrl = o.optString("downloadInfoUrl", "");
                 if (dlUrl.isEmpty()) continue;
-                int score = bitrate;
+                int score = highQuality ? bitrate : (400 - Math.abs(bitrate - 192));
                 if ("mp3".equals(codec)) score += 1000;
                 else if ("aac".equals(codec)) score += 600;
                 if (score > bestScore) {
@@ -506,6 +632,33 @@ public final class YandexMusicApi {
             if (conn != null) conn.disconnect();
         }
         return null;
+    }
+
+    private static final java.util.Map<String, Bitmap> THUMB_CACHE = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, Bitmap> eldest) {
+                    return size() > 36;
+                }
+            });
+
+    public static Bitmap getCachedThumb(String coverUri) {
+        if (coverUri == null || coverUri.isEmpty()) return null;
+        Bitmap b = THUMB_CACHE.get(coverUri);
+        return (b != null && !b.isRecycled()) ? b : null;
+    }
+
+    public static Bitmap downloadThumbBitmap(String coverUri, int sizePx) {
+        if (coverUri == null || coverUri.isEmpty()) return null;
+        Bitmap cached = getCachedThumb(coverUri);
+        if (cached != null) return cached;
+        Bitmap fresh = downloadCoverBitmap(coverUri, sizePx);
+        if (fresh != null) THUMB_CACHE.put(coverUri, fresh);
+        return fresh;
+    }
+
+    public static void clearThumbCache() {
+        THUMB_CACHE.clear();
     }
 
     public static Bitmap downloadCoverBitmap(String coverUri, int sizePx) {

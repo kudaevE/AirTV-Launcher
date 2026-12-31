@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v5.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
+    <img src="https://img.shields.io/badge/Download-v6.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-281%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
+  <img src="https://img.shields.io/badge/APK-297%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,9 +51,9 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter on 1–1.5 GB TVs due to ad carousels and endless recommendation feeds. **AirTV** is compiled directly against the bare Android SDK (`aapt2 → javac → d8`) with zero third-party dependencies and drops to `0% CPU` the instant you start watching a movie or playing a game.
 
-| Metric | AirTV Launcher 5.1 | Stock Android TV / Google TV |
+| Metric | AirTV Launcher 6.0 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~281 KB** *(Manrope, Yandex Music + Karaoke + EQ + Canvas, SFX, QR & Wi-Fi APK)* | 60 – 150+ MB |
+| **APK Size** | **~297 KB** *(Manrope, Yandex Music TV Hub + Player + Karaoke + EQ + SFX + QR/APK)* | 60 – 150+ MB |
 | **RAM Footprint** | **~27–50 MB PSS** *(Java Heap ~3–4 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |
@@ -68,12 +68,22 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/screenshots/now-playing-lyrics.png" alt="Full-Screen Now Playing with word-by-word karaoke lyrics and spectrum equalizer" />
-      <br><sub><b>Full-Screen Stage, Word-Synced Karaoke & Equalizer</b> — 400×400 HD covers / animated Canvas video, 28-bar spectrum, 5-band hardware EQ & feathered LRC sync</sub>
+      <img src="docs/screenshots/now-playing-lyrics.png" alt="Redesigned Full-Screen Yandex Music TV Player v6.0" />
+      <br><sub><b>Redesigned Full-Screen Player (v6.0)</b> — real StackBlur album art backdrop, word-synced karaoke, <code>♥ / ⊘</code>, Shuffle/Repeat & <b>Lyrics · Queue · Sound</b> tabs</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/now-playing-ambient.png" alt="Full-Screen Ambient Clock Mode" />
-      <br><sub><b>Ambient Clock Mode</b> — breathing concentric rings for live radio & instrumental tracks with scrubber & <code>♥</code></sub>
+      <img src="docs/screenshots/music-hub.png" alt="Full-Screen Yandex Music TV Hub with My Wave tuner and cover shelves" />
+      <br><sub><b>Full-Screen Yandex Music Hub</b> — My Wave with D-Pad mood/language tuner, Daily Playlist, Deja Vu, Premiere, Chart & My Playlists with real artwork</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/player-queue.png" alt="Live Up Next Queue with album thumbnails" />
+      <br><sub><b>Live Up Next Queue</b> — browse upcoming tracks with artwork and jump to any track in 1 click</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/player-sound.png" alt="Sound & Wave Tab with 5-Band Hardware EQ Response Curve" />
+      <br><sub><b>Sound & Wave Tab</b> — genuine 5-band EQ frequency curve, My Wave tuner, Sleep Timer, 320 kbps toggle & lyrics sync</sub>
     </td>
   </tr>
   <tr>
@@ -82,8 +92,8 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
       <br><sub><b>Background Music on Home Screen (0% WebView)</b> — native Yandex Music & HTTPS TV Radio</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/music-hub.png" alt="AirTV Music Hub — Yandex Music & TV Radio" />
-      <br><sub><b>AirTV Music Hub</b> — My Wave, Likes, Playlists, Search + 8 built-in HTTPS MP3 Radio stations</sub>
+      <img src="docs/screenshots/now-playing-ambient.png" alt="Full-Screen Ambient Clock Mode" />
+      <br><sub><b>Ambient Clock Mode</b> — calm editorial clock for live TV Radio & instrumental tracks</sub>
     </td>
   </tr>
   <tr>

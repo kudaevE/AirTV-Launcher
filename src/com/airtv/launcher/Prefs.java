@@ -100,6 +100,17 @@ public final class Prefs {
     private static final String KEY_EQ_PRESET = "audio_eq_preset";
     private static final String KEY_LYRIC_GLOBAL_OFFSET = "lyric_global_offset_ms";
     private static final String KEY_LYRIC_TRACK_OFFSETS = "lyric_track_offsets_json";
+    private static final String KEY_WAVE_MOOD = "ym_wave_mood";
+    private static final String KEY_WAVE_DIVERSITY = "ym_wave_diversity";
+    private static final String KEY_WAVE_LANG = "ym_wave_lang";
+    private static final String KEY_WAVE_LAST_TRACK = "ym_wave_last_track";
+    private static final String KEY_AUDIO_HQ = "ym_audio_high_quality";
+    private static final String KEY_SHUFFLE = "ym_shuffle";
+    private static final String KEY_REPEAT_MODE = "ym_repeat_mode";
+
+    public static final int REPEAT_OFF = 0;
+    public static final int REPEAT_ALL = 1;
+    public static final int REPEAT_ONE = 2;
 
     public static final int EQ_FLAT = 0;
     public static final int EQ_BASS = 1;
@@ -648,6 +659,57 @@ public final class Prefs {
             }
             sp.edit().putString(KEY_LYRIC_TRACK_OFFSETS, o.toString()).apply();
         } catch (Exception ignored) {}
+    }
+
+    public String getWaveMood() { return sp.getString(KEY_WAVE_MOOD, "all"); }
+    public void setWaveMood(String v) { sp.edit().putString(KEY_WAVE_MOOD, v != null ? v : "all").apply(); }
+
+    public String getWaveDiversity() { return sp.getString(KEY_WAVE_DIVERSITY, "default"); }
+    public void setWaveDiversity(String v) { sp.edit().putString(KEY_WAVE_DIVERSITY, v != null ? v : "default").apply(); }
+
+    public String getWaveLang() { return sp.getString(KEY_WAVE_LANG, "any"); }
+    public void setWaveLang(String v) { sp.edit().putString(KEY_WAVE_LANG, v != null ? v : "any").apply(); }
+
+    public String getWaveLastTrack() { return sp.getString(KEY_WAVE_LAST_TRACK, ""); }
+    public void setWaveLastTrack(String fullId) { sp.edit().putString(KEY_WAVE_LAST_TRACK, fullId != null ? fullId : "").apply(); }
+
+    public boolean isAudioHighQuality() { return sp.getBoolean(KEY_AUDIO_HQ, true); }
+    public void setAudioHighQuality(boolean hq) { sp.edit().putBoolean(KEY_AUDIO_HQ, hq).apply(); }
+
+    public boolean isShuffle() { return sp.getBoolean(KEY_SHUFFLE, false); }
+    public void setShuffle(boolean v) { sp.edit().putBoolean(KEY_SHUFFLE, v).apply(); }
+
+    public int getRepeatMode() {
+        int r = sp.getInt(KEY_REPEAT_MODE, REPEAT_OFF);
+        return (r < 0 || r > REPEAT_ONE) ? REPEAT_OFF : r;
+    }
+    public void setRepeatMode(int mode) { sp.edit().putInt(KEY_REPEAT_MODE, Math.abs(mode) % 3).apply(); }
+
+    public static String describeWaveSettings(Prefs p) {
+        List<String> parts = new ArrayList<>();
+        String m = p.getWaveMood();
+        if ("active".equals(m)) parts.add(I18n.t("Бодрое", "Energetic"));
+        else if ("fun".equals(m)) parts.add(I18n.t("Весёлое", "Upbeat"));
+        else if ("calm".equals(m)) parts.add(I18n.t("Спокойное", "Calm"));
+        else if ("sad".equals(m)) parts.add(I18n.t("Грустное", "Sad"));
+
+        String d = p.getWaveDiversity();
+        if ("favorite".equals(d)) parts.add(I18n.t("Любимое", "Favorites"));
+        else if ("discover".equals(d)) parts.add(I18n.t("Незнакомое", "Discovery"));
+        else if ("popular".equals(d)) parts.add(I18n.t("Популярное", "Popular"));
+
+        String l = p.getWaveLang();
+        if ("russian".equals(l)) parts.add(I18n.t("Русский", "Russian"));
+        else if ("not-russian".equals(l)) parts.add(I18n.t("Иностранный", "Foreign"));
+        else if ("without-words".equals(l)) parts.add(I18n.t("Без слов", "Instrumental"));
+
+        if (parts.isEmpty()) return I18n.t("По вашим вкусам", "Tailored to your taste");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) sb.append(" · ");
+            sb.append(parts.get(i));
+        }
+        return sb.toString();
     }
 
     public String getYandexToken() { return sp.getString(KEY_YM_TOKEN, ""); }
