@@ -41,6 +41,7 @@ public final class YandexMusicApi {
     private static final String LYRICS_HMAC_KEY = "p93jhgh689SBReK6ghtw62";
     private static final String CLIENT_HEADER = "YandexMusicAndroid/24023231";
     private static final String USER_AGENT = "Yandex-Music-API";
+    private static volatile long serverClockOffsetSec = 0L;
 
     public static final class AccountInfo {
         public final String uid;
@@ -452,13 +453,15 @@ public final class YandexMusicApi {
     public static String fetchTrackSyncedLrc(String token, String trackId) {
         if (token == null || token.isEmpty() || trackId == null || trackId.isEmpty()) return "";
         try {
-            long ts = System.currentTimeMillis() / 1000L;
-            String msg = trackId + ts;
+            String numericId = trackId.contains(":") ? trackId.substring(0, trackId.indexOf(':')) : trackId.trim();
+            if (numericId.isEmpty()) return "";
+            long ts = (System.currentTimeMillis() / 1000L) + serverClockOffsetSec;
+            String msg = numericId + ts;
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(LYRICS_HMAC_KEY.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             String sign = Base64.encodeToString(mac.doFinal(msg.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
 
-            String path = "/tracks/" + trackId + "/lyrics?format=LRC&timeStamp=" + ts
+            String path = "/tracks/" + numericId + "/lyrics?format=LRC&timeStamp=" + ts
                     + "&sign=" + URLEncoder.encode(sign, "UTF-8");
             JSONObject root = apiGet(token, path);
             if (root == null) return "";
@@ -594,7 +597,12 @@ public final class YandexMusicApi {
             conn.setRequestProperty("X-Yandex-Music-Client", CLIENT_HEADER);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept", "application/json");
-            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+            int code = conn.getResponseCode();
+            long srvDate = conn.getDate();
+            if (srvDate > 0L) {
+                serverClockOffsetSec = (srvDate / 1000L) - (System.currentTimeMillis() / 1000L);
+            }
+            if (code >= 200 && code < 300) {
                 return readAll(conn.getInputStream());
             }
         } catch (Exception ignored) {
@@ -644,7 +652,10 @@ public final class YandexMusicApi {
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
             String line;
-            while ((line = br.readLine()) != null) sb.append(line);
+            while ((line = br.readLine()) != null) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+            }
             return sb.toString();
         }
     }

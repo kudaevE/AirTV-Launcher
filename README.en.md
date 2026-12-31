@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v5.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
+    <img src="https://img.shields.io/badge/Download-v5.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-277%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
+  <img src="https://img.shields.io/badge/APK-281%20KB-14161B?style=for-the-badge" alt="APK Size 273 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,9 +51,9 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter on 1–1.5 GB TVs due to ad carousels and endless recommendation feeds. **AirTV** is compiled directly against the bare Android SDK (`aapt2 → javac → d8`) with zero third-party dependencies and drops to `0% CPU` the instant you start watching a movie or playing a game.
 
-| Metric | AirTV Launcher 5.0 | Stock Android TV / Google TV |
+| Metric | AirTV Launcher 5.1 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~277 KB** *(Manrope, Yandex Music + Karaoke + EQ + Canvas, SFX, QR & Wi-Fi APK)* | 60 – 150+ MB |
+| **APK Size** | **~281 KB** *(Manrope, Yandex Music + Karaoke + EQ + Canvas, SFX, QR & Wi-Fi APK)* | 60 – 150+ MB |
 | **RAM Footprint** | **~27–50 MB PSS** *(Java Heap ~3–4 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |

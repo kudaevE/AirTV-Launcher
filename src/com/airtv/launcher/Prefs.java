@@ -98,6 +98,8 @@ public final class Prefs {
     private static final String KEY_YM_LOGIN = "ym_login";
     private static final String KEY_CUSTOM_RADIO = "custom_radio_json";
     private static final String KEY_EQ_PRESET = "audio_eq_preset";
+    private static final String KEY_LYRIC_GLOBAL_OFFSET = "lyric_global_offset_ms";
+    private static final String KEY_LYRIC_TRACK_OFFSETS = "lyric_track_offsets_json";
 
     public static final int EQ_FLAT = 0;
     public static final int EQ_BASS = 1;
@@ -583,6 +585,71 @@ public final class Prefs {
         sp.edit().putInt(KEY_EQ_PRESET, Math.abs(preset) % EQ_COUNT).apply();
     }
 
+    public static final int[] GLOBAL_SYNC_PRESETS_MS = {0, -200, -400, -600, 200, 400};
+
+    public int getLyricGlobalOffsetMs() {
+        return sp.getInt(KEY_LYRIC_GLOBAL_OFFSET, 0);
+    }
+
+    public void setLyricGlobalOffsetMs(int ms) {
+        int clamped = Math.max(-2000, Math.min(2000, ms));
+        sp.edit().putInt(KEY_LYRIC_GLOBAL_OFFSET, clamped).apply();
+    }
+
+    public int cycleLyricGlobalOffsetMs() {
+        int cur = getLyricGlobalOffsetMs();
+        for (int i = 0; i < GLOBAL_SYNC_PRESETS_MS.length; i++) {
+            if (GLOBAL_SYNC_PRESETS_MS[i] == cur) {
+                int next = GLOBAL_SYNC_PRESETS_MS[(i + 1) % GLOBAL_SYNC_PRESETS_MS.length];
+                setLyricGlobalOffsetMs(next);
+                return next;
+            }
+        }
+        setLyricGlobalOffsetMs(0);
+        return 0;
+    }
+
+    public static String formatSyncOffsetMs(int ms) {
+        if (ms == 0) return I18n.t("0.0с (Авто)", "0.0s (Auto)");
+        double sec = Math.abs(ms) / 1000.0;
+        String num = String.format(java.util.Locale.US, (ms % 100 == 0) ? "%.1f" : "%.2f", sec);
+        if (ms > 0) return "+" + num + I18n.t("с (раньше)", "s (earlier)");
+        return "−" + num + I18n.t("с (позже)", "s (later)");
+    }
+
+    public int getTrackLyricOffsetMs(String key) {
+        if (key == null || key.isEmpty()) return 0;
+        String raw = sp.getString(KEY_LYRIC_TRACK_OFFSETS, "");
+        if (raw == null || raw.isEmpty()) return 0;
+        try {
+            return new JSONObject(raw).optInt(key, 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public void setTrackLyricOffsetMs(String key, int offsetMs) {
+        if (key == null || key.isEmpty()) return;
+        int clamped = Math.max(-15_000, Math.min(15_000, offsetMs));
+        try {
+            String raw = sp.getString(KEY_LYRIC_TRACK_OFFSETS, "");
+            JSONObject o = (raw != null && !raw.isEmpty()) ? new JSONObject(raw) : new JSONObject();
+            if (clamped == 0) {
+                o.remove(key);
+            } else {
+                o.put(key, clamped);
+                if (o.length() > 80) {
+                    java.util.Iterator<String> it = o.keys();
+                    if (it.hasNext()) {
+                        String oldest = it.next();
+                        if (!key.equals(oldest)) o.remove(oldest);
+                    }
+                }
+            }
+            sp.edit().putString(KEY_LYRIC_TRACK_OFFSETS, o.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
     public String getYandexToken() { return sp.getString(KEY_YM_TOKEN, ""); }
     public String getYandexUid() { return sp.getString(KEY_YM_UID, ""); }
     public String getYandexLogin() { return sp.getString(KEY_YM_LOGIN, ""); }
@@ -650,6 +717,7 @@ public final class Prefs {
             o.put(KEY_CARD_SHEEN, isCardSheen());
             o.put(KEY_SFX_PROFILE, getSfxProfile());
             o.put(KEY_EQ_PRESET, getEqPreset());
+            o.put(KEY_LYRIC_GLOBAL_OFFSET, getLyricGlobalOffsetMs());
             o.put(KEY_DARK_CARDS, isDarkCards());
             o.put(KEY_HIDE_PINNED_IN_ALL, isHidePinnedFromAll());
             o.put(KEY_HIDE_CARD_LABELS, isHideCardLabels());
@@ -706,6 +774,7 @@ public final class Prefs {
             if (o.has(KEY_CARD_SHEEN)) ed.putBoolean(KEY_CARD_SHEEN, o.optBoolean(KEY_CARD_SHEEN, true));
             if (o.has(KEY_SFX_PROFILE)) ed.putInt(KEY_SFX_PROFILE, Math.abs(o.optInt(KEY_SFX_PROFILE, 1)) % SoundEngine.PROFILE_COUNT);
             if (o.has(KEY_EQ_PRESET)) ed.putInt(KEY_EQ_PRESET, Math.abs(o.optInt(KEY_EQ_PRESET, 0)) % EQ_COUNT);
+            if (o.has(KEY_LYRIC_GLOBAL_OFFSET)) ed.putInt(KEY_LYRIC_GLOBAL_OFFSET, Math.max(-2000, Math.min(2000, o.optInt(KEY_LYRIC_GLOBAL_OFFSET, 0))));
             if (o.has(KEY_DARK_CARDS)) ed.putBoolean(KEY_DARK_CARDS, o.optBoolean(KEY_DARK_CARDS, true));
             if (o.has(KEY_HIDE_PINNED_IN_ALL)) ed.putBoolean(KEY_HIDE_PINNED_IN_ALL, o.optBoolean(KEY_HIDE_PINNED_IN_ALL, true));
             if (o.has(KEY_HIDE_CARD_LABELS)) ed.putBoolean(KEY_HIDE_CARD_LABELS, o.optBoolean(KEY_HIDE_CARD_LABELS, false));

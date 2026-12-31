@@ -463,6 +463,16 @@ public final class MusicModule implements ModuleRegistry.TopModule {
                     if (eqValRef[0] != null) eqValRef[0].setText(Prefs.eqPresetName(next));
                 });
 
+        // Global TV / Bluetooth audio latency calibration for karaoke lyrics
+        TextView[] syncValRef = new TextView[1];
+        addOverlayRowWithValueRef(ctx, list, true,
+                I18n.t("Синхрон текста (ТВ / BT)", "Lyrics sync (TV / BT)"),
+                Prefs.formatSyncOffsetMs(prefs.getLyricGlobalOffsetMs()), syncValRef, () -> {
+                    int nextMs = prefs.cycleLyricGlobalOffsetMs();
+                    Ui.playToggle(panel, prefs, nextMs != 0);
+                    if (syncValRef[0] != null) syncValRef[0].setText(Prefs.formatSyncOffsetMs(nextMs));
+                });
+
         addSectionLabel(ctx, list, I18n.t("Яндекс Музыка (нативно в фоне)", "Yandex Music (native background)"));
         View firstListRow;
 

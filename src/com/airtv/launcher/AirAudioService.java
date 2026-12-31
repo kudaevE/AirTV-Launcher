@@ -125,6 +125,21 @@ public final class AirAudioService extends Service {
         return (s != null && s.currentTrack != null) ? s.currentTrack.id : "";
     }
 
+    public static String getCurrentTrackTitle() {
+        AirAudioService s = runningInstance;
+        return (s != null && s.currentTrack != null) ? s.currentTrack.title : "";
+    }
+
+    public static String getCurrentTrackArtist() {
+        AirAudioService s = runningInstance;
+        return (s != null && s.currentTrack != null) ? s.currentTrack.artist : "";
+    }
+
+    public static boolean isBufferingNow() {
+        AirAudioService s = runningInstance;
+        return s != null && s.isBuffering;
+    }
+
     public static long getPositionMs() {
         AirAudioService s = runningInstance;
         if (s == null || s.mode == MODE_RADIO || s.isBuffering) return 0L;

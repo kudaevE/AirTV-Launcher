@@ -97,7 +97,7 @@ public final class NowPlayingOverlay {
             public void run() {
                 if (!tickRunning) return;
                 updateProgressAndLyrics();
-                main.postDelayed(this, 250L);
+                main.postDelayed(this, 100L);
             }
         };
 
@@ -338,6 +338,7 @@ public final class NowPlayingOverlay {
                 Toast.makeText(ctx, I18n.t("Эквалайзер: ", "Equalizer: ") + Prefs.eqPresetName(nextEq),
                         Toast.LENGTH_SHORT).show();
             });
+            eqBtn.setOnLongClickListener(v -> resetTrackSyncOffset());
             eqBtnLabel = eqLblHolder[0];
 
             View stopBtn = makeIconBtn(ctx, Ui.GlyphView.ICON_STOP, null, () -> {
@@ -490,12 +491,28 @@ public final class NowPlayingOverlay {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 int code = event.getKeyCode();
                 if (code == KeyEvent.KEYCODE_DPAD_UP) {
-                    lyricsView.nudgeManualScroll(-1);
+                    if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                        nudgeSyncOffset(+250);
+                    } else {
+                        lyricsView.nudgeManualScroll(-1);
+                    }
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    lyricsView.nudgeManualScroll(+1);
+                    if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                        nudgeSyncOffset(-250);
+                    } else {
+                        lyricsView.nudgeManualScroll(+1);
+                    }
                     return true;
+                }
+                if (code == KeyEvent.KEYCODE_0 || code == KeyEvent.KEYCODE_NUMPAD_0) {
+                    if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                        prefs.setTrackLyricOffsetMs(lastLyricsKey, 0);
+                        lyricsView.setTrackOffsetMs(0, true);
+                        Ui.playClick(this, prefs);
+                        return true;
+                    }
                 }
                 if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
                     AirAudioService.seekByMs(10_000L);
@@ -507,6 +524,37 @@ public final class NowPlayingOverlay {
                 }
             }
             return super.dispatchKeyEvent(event);
+        }
+
+        private boolean resetTrackSyncOffset() {
+            if (currentLyrics.found && currentLyrics.synced && !lastLyricsKey.isEmpty()) {
+                prefs.setTrackLyricOffsetMs(lastLyricsKey, 0);
+                lyricsView.setTrackOffsetMs(0, true);
+                Ui.playClick(this, prefs);
+                Toast.makeText(getContext(), I18n.t("Синхрон текста сброшен (0.0с)", "Lyrics sync reset (0.0s)"),
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        }
+
+        private void nudgeSyncOffset(int deltaMs) {
+            int next = Math.max(-15_000, Math.min(15_000, prefs.getTrackLyricOffsetMs(lastLyricsKey) + deltaMs));
+            prefs.setTrackLyricOffsetMs(lastLyricsKey, next);
+            lyricsView.setTrackOffsetMs(next, true);
+            Ui.playClick(this, prefs);
+        }
+
+        private void updateBottomHint(boolean syncedLyrics) {
+            if (syncedLyrics) {
+                bottomHint.setText(I18n.t(
+                        "▲ ▼ синхрон текста (±0.25с)  ·  0 сброс  ·  EQ эквалайзер  ·  Долгий ⏮/⏭ ±10с  ·  Назад свернуть",
+                        "▲ ▼ sync lyrics (±0.25s)  ·  0 reset  ·  EQ equalizer  ·  Hold ⏮/⏭ ±10s  ·  Back minimize"));
+            } else {
+                bottomHint.setText(I18n.t(
+                        "▲ ▼ прокрутка текста  ·  EQ эквалайзер  ·  Долгий ⏮/⏭ перемотка 10с  ·  Назад свернуть",
+                        "▲ ▼ scroll lyrics  ·  EQ equalizer  ·  Hold ⏮/⏭ seek 10s  ·  Back minimize"));
+            }
         }
 
         @Override
@@ -572,23 +620,38 @@ public final class NowPlayingOverlay {
             if (isRadio) {
                 lastLyricsKey = "";
                 currentLyrics = LyricsService.LyricsData.NONE;
+                updateBottomHint(false);
                 lyricsView.setModeAmbient(st.title + (st.artist.isEmpty() ? "" : "  ·  " + st.artist));
             } else {
-                String key = LyricsService.cacheKey(st.title, st.artist);
+                String trackId = AirAudioService.getCurrentTrackId();
+                String realTitle = !AirAudioService.getCurrentTrackTitle().isEmpty()
+                        ? AirAudioService.getCurrentTrackTitle() : st.title;
+                String realArtist = !AirAudioService.getCurrentTrackArtist().isEmpty()
+                        ? AirAudioService.getCurrentTrackArtist()
+                        : (AirAudioService.isBufferingNow() ? "" : st.artist);
+
+                // Never trigger a bogus search while buffering has no trackId or artist yet
+                if (trackId.isEmpty() && AirAudioService.isBufferingNow()) {
+                    return;
+                }
+
+                String key = LyricsService.cacheKey(trackId, realTitle, realArtist);
                 if (!key.equals(lastLyricsKey)) {
                     lastLyricsKey = key;
                     currentLyrics = LyricsService.LyricsData.NONE;
                     lyricsLoading = true;
+                    updateBottomHint(false);
                     lyricsView.setLoading(true);
                     final String reqKey = key;
-                    LyricsService.fetchAsync(prefs, st.title, st.artist,
-                            AirAudioService.getDurationMs(), AirAudioService.getCurrentTrackId(),
+                    LyricsService.fetchAsync(prefs, realTitle, realArtist,
+                            AirAudioService.getDurationMs(), trackId,
                             (resKey, data) -> {
                                 if (!reqKey.equals(lastLyricsKey)) return;
                                 lyricsLoading = false;
                                 currentLyrics = data;
+                                updateBottomHint(data.found && data.synced);
                                 if (data.found) {
-                                    lyricsView.setLyrics(data);
+                                    lyricsView.setLyrics(data, prefs.getTrackLyricOffsetMs(reqKey));
                                 } else {
                                     lyricsView.setModeAmbient(I18n.t(
                                             "Текст для этого трека не найден",
@@ -1214,12 +1277,14 @@ public final class NowPlayingOverlay {
     }
 
     /**
-     * Apple Music Sing / Yandex Music-style 60 FPS time-synced karaoke lyrics canvas:
-     * - Official Yandex LRC + LRCLIB millisecond sync
-     * - Smooth feathered left-to-right word illumination wave across the active line
-     * - Exponential scroll glide into golden-ratio focus band + ambient clock fallback
+     * Studio-precision 60 FPS time-synced karaoke lyrics canvas:
+     * - Official Yandex Music LRC + duration-verified LRCLIB + Enhanced LRC (<mm:ss.xx>) word timings
+     * - Direct audio-clock lock with Android TV latency compensation + live per-track & global sync calibration
+     * - Breathing 3-dot instrumental pulse before intro & during musical breaks + ambient clock fallback
      */
     private static final class SyncedLyricsView extends View {
+        private static final long AUDIO_PIPELINE_LEAD_MS = 80L;
+
         private final Prefs prefs;
         private final TextPaint activePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint activeBasePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1228,6 +1293,9 @@ public final class NowPlayingOverlay {
         private final TextPaint clockPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint subPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hudBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint hudTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF hudRect = new RectF();
 
         private LyricsService.LyricsData data = LyricsService.LyricsData.NONE;
         private final List<StaticLayout> activeLayouts = new ArrayList<>();
@@ -1242,6 +1310,8 @@ public final class NowPlayingOverlay {
         private long anchorPosMs = 0L;
         private long anchorUptimeMs = 0L;
         private long trackDurationMs = 0L;
+        private int trackOffsetMs = 0;
+        private long syncHudUntilMs = 0L;
         private boolean playing;
         private boolean manualMode;
         private long manualUntilMs;
@@ -1284,11 +1354,20 @@ public final class NowPlayingOverlay {
 
             ringPaint.setStyle(Paint.Style.STROKE);
             ringPaint.setStrokeWidth(Ui.dpf(ctx, 1.2f));
+
+            hudBgPaint.setStyle(Paint.Style.FILL);
+            hudBgPaint.setColor(0xD810131A);
+
+            hudTextPaint.setTypeface(Ui.FONT_MEDIUM);
+            hudTextPaint.setTextSize(Ui.dpf(ctx, 12.2f));
+            hudTextPaint.setColor(0xFFFFFFFF);
+            hudTextPaint.setTextAlign(Paint.Align.RIGHT);
         }
 
         void setPlaying(boolean isPlaying) {
             this.playing = isPlaying;
             if (isPlaying) {
+                anchorPosMs = AirAudioService.getPositionMs();
                 anchorUptimeMs = SystemClock.uptimeMillis();
                 postInvalidateOnAnimation();
             }
@@ -1297,6 +1376,7 @@ public final class NowPlayingOverlay {
         void setLoading(boolean isLoading) {
             this.loading = isLoading;
             this.data = LyricsService.LyricsData.NONE;
+            this.trackOffsetMs = 0;
             activeLayouts.clear();
             activeBaseLayouts.clear();
             dimLayouts.clear();
@@ -1307,6 +1387,7 @@ public final class NowPlayingOverlay {
         void setModeAmbient(String subtitle) {
             this.loading = false;
             this.data = LyricsService.LyricsData.NONE;
+            this.trackOffsetMs = 0;
             this.ambientSubtitle = subtitle != null ? subtitle : "";
             activeLayouts.clear();
             activeBaseLayouts.clear();
@@ -1315,10 +1396,17 @@ public final class NowPlayingOverlay {
             invalidate();
         }
 
-        void setLyrics(LyricsService.LyricsData lyrics) {
+        void setLyrics(LyricsService.LyricsData lyrics, int savedTrackOffsetMs) {
             this.loading = false;
             this.data = lyrics != null ? lyrics : LyricsService.LyricsData.NONE;
+            this.trackOffsetMs = savedTrackOffsetMs;
+            this.anchorPosMs = AirAudioService.getPositionMs();
+            this.anchorUptimeMs = SystemClock.uptimeMillis();
             this.activeIdx = 0;
+            if (this.data.found && this.data.synced) {
+                int idx = this.data.findActiveIndex(computeEffectivePosMs(anchorPosMs));
+                if (idx >= 0) this.activeIdx = idx;
+            }
             this.scrollY = 0f;
             this.targetScrollY = 0f;
             this.manualMode = false;
@@ -1327,18 +1415,33 @@ public final class NowPlayingOverlay {
             invalidate();
         }
 
+        void setTrackOffsetMs(int offsetMs, boolean showHud) {
+            this.trackOffsetMs = offsetMs;
+            if (showHud) {
+                this.syncHudUntilMs = SystemClock.uptimeMillis() + 2600L;
+            }
+            if (data.found && data.synced) {
+                int idx = data.findActiveIndex(computeEffectivePosMs(AirAudioService.getPositionMs()));
+                this.activeIdx = Math.max(0, idx);
+                recomputeTargetScroll();
+            }
+            postInvalidateOnAnimation();
+        }
+
         void updatePlaybackPosition(long posMs, long durMs) {
-            this.anchorPosMs = posMs;
-            this.anchorUptimeMs = SystemClock.uptimeMillis();
+            if (posMs != anchorPosMs || !playing) {
+                this.anchorPosMs = posMs;
+                this.anchorUptimeMs = SystemClock.uptimeMillis();
+            }
             this.trackDurationMs = durMs;
             if (!data.found || !data.synced) return;
             if (manualMode && SystemClock.uptimeMillis() > manualUntilMs) {
                 manualMode = false;
             }
-            int idx = data.findActiveIndex(posMs);
-            if (idx < 0) idx = 0;
-            if (!manualMode && idx != activeIdx) {
-                activeIdx = idx;
+            int idx = data.findActiveIndex(computeEffectivePosMs(posMs));
+            int clamped = Math.max(0, idx);
+            if (!manualMode && clamped != activeIdx) {
+                activeIdx = clamped;
                 recomputeTargetScroll();
             }
             invalidate();
@@ -1351,6 +1454,37 @@ public final class NowPlayingOverlay {
             activeIdx = Math.max(0, Math.min(data.lines.size() - 1, activeIdx + dir));
             recomputeTargetScroll();
             invalidate();
+        }
+
+        private long computeEffectivePosMs(long rawPosMs) {
+            return Math.max(0L, rawPosMs - AUDIO_PIPELINE_LEAD_MS + prefs.getLyricGlobalOffsetMs() + trackOffsetMs);
+        }
+
+        private float computeLineProgress(LyricsService.LyricLine ln, int idx, long effectivePosMs) {
+            if (!ln.words.isEmpty()) {
+                int totalChars = Math.max(1, ln.text.length());
+                LyricsService.WordTiming firstW = ln.words.get(0);
+                if (effectivePosMs <= firstW.startMs) return 0f;
+                LyricsService.WordTiming lastW = ln.words.get(ln.words.size() - 1);
+                if (effectivePosMs >= lastW.endMs) return 1f;
+                for (int w = 0; w < ln.words.size(); w++) {
+                    LyricsService.WordTiming wt = ln.words.get(w);
+                    if (effectivePosMs < wt.startMs) {
+                        return (float) wt.charStart / (float) totalChars;
+                    }
+                    if (effectivePosMs <= wt.endMs) {
+                        float wf = wt.endMs > wt.startMs
+                                ? (float) (effectivePosMs - wt.startMs) / (float) (wt.endMs - wt.startMs) : 1f;
+                        float charsLit = wt.charStart + Math.max(0f, Math.min(1f, wf)) * (wt.charEnd - wt.charStart);
+                        return Math.max(0f, Math.min(1f, charsLit / (float) totalChars));
+                    }
+                }
+                return 1f;
+            }
+            long lStart = ln.timeMs;
+            long lEnd = data.getLineEndMs(idx, trackDurationMs);
+            if (lEnd <= lStart) return 1f;
+            return Math.max(0f, Math.min(1f, (float) (effectivePosMs - lStart) / (float) (lEnd - lStart)));
         }
 
         private void rebuildLayouts(int w) {
@@ -1418,16 +1552,24 @@ public final class NowPlayingOverlay {
                 return;
             }
 
-            // Smooth 60 FPS interpolated playback clock for silky karaoke word sweep
-            long livePosMs = anchorPosMs;
-            if (playing && data.synced && anchorUptimeMs > 0) {
-                livePosMs += Math.min(600L, Math.max(0L, SystemClock.uptimeMillis() - anchorUptimeMs));
-                if (!manualMode) {
-                    int liveIdx = data.findActiveIndex(livePosMs);
-                    if (liveIdx >= 0 && liveIdx != activeIdx) {
-                        activeIdx = liveIdx;
-                        recomputeTargetScroll();
-                    }
+            // Audio-locked 60 FPS clock: reads live MediaPlayer position + sub-frame interpolation (0 drift!)
+            long now = SystemClock.uptimeMillis();
+            long rawPosMs = anchorPosMs;
+            if (playing && data.synced) {
+                long polled = AirAudioService.getPositionMs();
+                if (polled > 0L && polled != anchorPosMs) {
+                    anchorPosMs = polled;
+                    anchorUptimeMs = now;
+                }
+                rawPosMs = anchorPosMs + Math.min(180L, Math.max(0L, now - anchorUptimeMs));
+            }
+            long effectivePosMs = computeEffectivePosMs(rawPosMs);
+            int trueActiveIdx = data.synced ? data.findActiveIndex(effectivePosMs) : activeIdx;
+            if (playing && data.synced && !manualMode) {
+                int clamped = Math.max(0, trueActiveIdx);
+                if (clamped != activeIdx) {
+                    activeIdx = clamped;
+                    recomputeTargetScroll();
                 }
             }
 
@@ -1435,7 +1577,7 @@ public final class NowPlayingOverlay {
             boolean animating = false;
             float diff = targetScrollY - scrollY;
             if (Math.abs(diff) > 0.6f) {
-                scrollY += diff * 0.22f;
+                scrollY += diff * 0.24f;
                 animating = true;
             } else {
                 scrollY = targetScrollY;
@@ -1443,6 +1585,7 @@ public final class NowPlayingOverlay {
 
             float padLeft = Ui.dpf(getContext(), 8);
             float feather = Ui.dpf(getContext(), 22);
+            boolean inGap = data.synced && playing && data.isInstrumentalGap(trueActiveIdx, effectivePosMs, trackDurationMs);
 
             for (int i = 0; i < activeLayouts.size(); i++) {
                 float y = lineTops.get(i) - scrollY;
@@ -1456,13 +1599,8 @@ public final class NowPlayingOverlay {
                 else if (bottom > h - fadeZone) edgeFade = Math.max(0f, (h - bottom) / fadeZone);
 
                 if (i == activeIdx && data.synced && !manualMode) {
-                    // Progressive word-by-word feathered karaoke illumination (Yandex Music / Apple Music Sing style!)
                     LyricsService.LyricLine ln = data.lines.get(i);
-                    long lStart = ln.timeMs;
-                    long lEnd = data.getLineEndMs(i, trackDurationMs);
-                    float progress = (lEnd > lStart)
-                            ? Math.max(0f, Math.min(1f, (float) (livePosMs - lStart) / (float) (lEnd - lStart)))
-                            : 1f;
+                    float progress = computeLineProgress(ln, i, effectivePosMs);
 
                     int baseAlpha = Math.max(0, Math.min(255, Math.round(115f * edgeFade)));
                     int litAlpha = Math.max(0, Math.min(255, Math.round(255f * edgeFade)));
@@ -1511,17 +1649,19 @@ public final class NowPlayingOverlay {
                     c.restore();
 
                     if (playing && progress < 1f) animating = true;
-                    // Subtle Apple Music breathing 3-dot intro pulse before the first lyric starts
-                    if (i == 0 && livePosMs < lStart && playing) {
-                        float dotY = y - Ui.dpf(getContext(), 22);
-                        if (dotY > Ui.dpf(getContext(), 12)) {
-                            float phase = (SystemClock.uptimeMillis() % 1800L) / 1800f;
+                    // Apple Music breathing 3-dot pulse during intro or instrumental breaks
+                    if (inGap) {
+                        float dotY = (trueActiveIdx < 0)
+                                ? (y - Ui.dpf(getContext(), 22))
+                                : (bottom + Ui.dpf(getContext(), 10));
+                        if (dotY > Ui.dpf(getContext(), 10) && dotY < h - Ui.dpf(getContext(), 24)) {
+                            float phase = (now % 1800L) / 1800f;
                             for (int d = 0; d < 3; d++) {
                                 float p = 0.35f + 0.65f * (float) Math.max(0.0,
                                         Math.sin((phase * 2.0 * Math.PI) - d * 0.9));
                                 activePaint.setShader(null);
                                 activePaint.setColor(0xFFFFFFFF);
-                                activePaint.setAlpha(Math.round(210 * p * edgeFade));
+                                activePaint.setAlpha(Math.round(215 * p * edgeFade));
                                 c.drawCircle(padLeft + Ui.dpf(getContext(), 5 + d * 14), dotY,
                                         Ui.dpf(getContext(), 3.2f + p * 0.9f), activePaint);
                             }
@@ -1549,10 +1689,15 @@ public final class NowPlayingOverlay {
                 }
             }
 
-            // Quiet bottom-right sync badge
+            // Quiet bottom-right sync badge (+ subtle offset tag if calibrated)
             if (data.synced) {
-                badgePaint.setColor((0xB0 << 24) | (Ui.COLOR_ACCENT & 0x00FFFFFF));
-                c.drawText("● " + I18n.t("Синхрон · ", "Synced · ") + data.source,
+                badgePaint.setColor((0xB8 << 24) | (Ui.COLOR_ACCENT & 0x00FFFFFF));
+                String kind = data.wordSynced ? I18n.t("Пословный · ", "Word-sync · ") : I18n.t("Синхрон · ", "Synced · ");
+                int totalUserOff = trackOffsetMs + prefs.getLyricGlobalOffsetMs();
+                String offTag = totalUserOff != 0
+                        ? String.format(Locale.US, " (%+.2fс)", totalUserOff / 1000.0)
+                        : "";
+                c.drawText("● " + kind + data.source + offTag,
                         w - Ui.dpf(getContext(), 4), h - Ui.dpf(getContext(), 6), badgePaint);
             } else {
                 badgePaint.setColor(0x55FFFFFF);
@@ -1560,7 +1705,21 @@ public final class NowPlayingOverlay {
                         w - Ui.dpf(getContext(), 4), h - Ui.dpf(getContext(), 6), badgePaint);
             }
 
-            if (animating) {
+            // Live transient Sync Nudge HUD pill when adjusting ▲ ▼
+            if (now < syncHudUntilMs && data.synced) {
+                String hud = I18n.t("Синхрон: ", "Sync: ") + Prefs.formatSyncOffsetMs(trackOffsetMs);
+                float tw = hudTextPaint.measureText(hud);
+                float padH = Ui.dpf(getContext(), 12);
+                float pillH = Ui.dpf(getContext(), 28);
+                float right = w - Ui.dpf(getContext(), 4);
+                float bot = h - Ui.dpf(getContext(), 26);
+                hudRect.set(right - tw - padH * 2f, bot - pillH, right, bot);
+                c.drawRoundRect(hudRect, pillH * 0.5f, pillH * 0.5f, hudBgPaint);
+                c.drawText(hud, right - padH, bot - Ui.dpf(getContext(), 9.5f), hudTextPaint);
+                animating = true;
+            }
+
+            if (animating || (playing && data.synced)) {
                 postInvalidateOnAnimation();
             }
         }

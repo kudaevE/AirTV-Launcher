@@ -13,12 +13,12 @@
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Скачать-v5.0.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
+    <img src="https://img.shields.io/badge/Скачать-v5.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v5.0.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-277%20КБ-14161B?style=for-the-badge" alt="APK Size 273 KB" />
+  <img src="https://img.shields.io/badge/APK-281%20КБ-14161B?style=for-the-badge" alt="APK Size 273 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,9 +51,9 @@
 
 На телевизорах с 1–1.5 ГБ оперативной памяти штатный лаунчер Android TV / Google TV занимает до 250 МБ ОЗУ и тормозит из-за рекламных баннеров и бесконечных рекомендаций. **AirTV** написан с нуля напрямую под чистый Android SDK (`aapt2 → javac → d8`), не содержит ни одной сторонней библиотеки и полностью засыпает до `0% CPU`, когда вы смотрите фильм или играете.
 
-| Параметр | AirTV Launcher 5.0 | Штатный Android TV / Google TV |
+| Параметр | AirTV Launcher 5.1 | Штатный Android TV / Google TV |
 | :--- | :--- | :--- |
-| **Размер APK** | **~277 КБ** *(Manrope, Яндекс Музыка + Караоке + EQ + Видеошоты, SFX, QR и Wi-Fi APK)* | 60 – 150+ МБ |
+| **Размер APK** | **~281 КБ** *(Manrope, Яндекс Музыка + Караоке + EQ + Видеошоты, SFX, QR и Wi-Fi APK)* | 60 – 150+ МБ |
 | **Память ОЗУ** | **~27–50 МБ PSS** *(Java Heap ~3–4 МБ)* | 80 – 250+ МБ |
 | **Сторонние зависимости** | **0** *(чистая Java 11, без Gradle / AndroidX / Kotlin)* | Play Services, реклама, телеметрия |
 | **Нагрузка в фоне** | **0% CPU** и **0 открытых портов** вне настройки | Постоянная фоновая подгрузка лент |
