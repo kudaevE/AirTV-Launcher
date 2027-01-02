@@ -1,12 +1,15 @@
 package com.airtv.launcher;
 
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.media.AudioAttributes;
@@ -75,6 +78,9 @@ public final class AirAudioService extends Service {
     private String sourceLabel = "";
     private String waveBatchId = "";
     private boolean fetchingMoreWave;
+    private boolean fetchingMoreLikes;
+    private final List<String> pendingLikedFullIds = new ArrayList<>();
+    private int pendingLikedCursor = 0;
 
     private final List<YandexMusicApi.TrackItem> queue = new ArrayList<>();
     private final Set<String> likedIds = Collections.synchronizedSet(new HashSet<>());
@@ -90,7 +96,24 @@ public final class AirAudioService extends Service {
     private boolean isPlaying;
     private boolean isBuffering;
     private boolean resumedAfterFocusLoss;
+    private boolean noisyReceiverRegistered;
+    private int consecutiveErrors = 0;
+    private boolean streamRetriedForCurrent = false;
     private long sleepDeadlineMs = 0L;
+
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent != null ? intent.getAction() : null)) {
+                main.post(() -> {
+                    if (isPlaying) {
+                        pauseInternal();
+                        toast(I18n.t("Наушники отключены — пауза", "Headphones disconnected — paused"));
+                    }
+                });
+            }
+        }
+    };
     private final Runnable sleepCheckRunnable = new Runnable() {
         @Override
         public void run() {
@@ -300,6 +323,13 @@ public final class AirAudioService extends Service {
         return nextMin;
     }
 
+    public static void setSleepTimerMinutes(Context ctx, int minutes) {
+        AirAudioService s = runningInstance;
+        if (s == null) return;
+        int clamped = Math.max(0, Math.min(180, minutes));
+        s.main.post(() -> s.setSleepTimerInternal(clamped));
+    }
+
     public static void applyWaveSettingsAndRestart(Context ctx, String mood, String diversity, String lang) {
         Prefs p = new Prefs(ctx);
         p.setWaveMood(mood);
@@ -350,7 +380,7 @@ public final class AirAudioService extends Service {
 
     public static void skipNext(Context ctx) {
         AirAudioService s = runningInstance;
-        if (s != null) s.main.post(s::nextInternal);
+        if (s != null) s.main.post(() -> s.nextInternal(false));
     }
 
     public static void skipPrevious(Context ctx) {
@@ -405,6 +435,7 @@ public final class AirAudioService extends Service {
 
     // --- Service Lifecycle ---
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override
     public void onCreate() {
         super.onCreate();
@@ -413,6 +444,15 @@ public final class AirAudioService extends Service {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotifChannel();
         initMediaSession();
+        try {
+            IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(noisyReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, f);
+            }
+            noisyReceiverRegistered = true;
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -444,6 +484,10 @@ public final class AirAudioService extends Service {
     @Override
     public void onDestroy() {
         runningInstance = null;
+        if (noisyReceiverRegistered) {
+            try { unregisterReceiver(noisyReceiver); } catch (Exception ignored) {}
+            noisyReceiverRegistered = false;
+        }
         releasePlayer();
         abandonFocus();
         if (mediaSession != null) {
@@ -464,8 +508,9 @@ public final class AirAudioService extends Service {
         mediaSession.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { resumeInternal(); }
             @Override public void onPause() { pauseInternal(); }
-            @Override public void onSkipToNext() { nextInternal(); }
+            @Override public void onSkipToNext() { nextInternal(false); }
             @Override public void onSkipToPrevious() { prevInternal(); }
+            @Override public void onSeekTo(long pos) { seekToMs(pos); }
             @Override public void onStop() { stopAndShutdown(); }
         });
         mediaSession.setActive(true);
@@ -481,6 +526,8 @@ public final class AirAudioService extends Service {
             return;
         }
         final int seq = playSeq.incrementAndGet();
+        consecutiveErrors = 0;
+        clearPendingLikes();
         mode = MODE_WAVE;
         sourceLabel = I18n.t("Яндекс Музыка · Моя волна", "Yandex Music · My Wave");
         currentRadio = null;
@@ -530,6 +577,14 @@ public final class AirAudioService extends Service {
         });
     }
 
+    private void clearPendingLikes() {
+        synchronized (pendingLikedFullIds) {
+            pendingLikedFullIds.clear();
+            pendingLikedCursor = 0;
+        }
+        fetchingMoreLikes = false;
+    }
+
     private void startLikes() {
         String token = prefs.getYandexToken();
         String uid = prefs.getYandexUid();
@@ -539,31 +594,79 @@ public final class AirAudioService extends Service {
             return;
         }
         final int seq = playSeq.incrementAndGet();
+        consecutiveErrors = 0;
+        clearPendingLikes();
         mode = MODE_LIST;
         sourceLabel = I18n.t("Яндекс Музыка · Мне нравится", "Yandex Music · Liked");
         currentRadio = null;
         isBuffering = true;
         publishState(I18n.t("Загружаем «Мне нравится»...", "Loading Liked tracks..."), sourceLabel);
 
+        final boolean wantShuffle = prefs.isShuffle();
         io.execute(() -> {
-            YandexMusicApi.LikedResult lr = YandexMusicApi.fetchLikedTracks(token, uid, 60);
+            YandexMusicApi.LikedIdsResult idRes = YandexMusicApi.fetchAllLikedIds(token, uid);
             if (seq != playSeq.get()) return;
             likedIds.clear();
-            likedIds.addAll(lr.likedIds);
-            if (lr.tracks.isEmpty()) {
+            likedIds.addAll(idRes.likedIds);
+
+            List<String> allIds = new ArrayList<>(idRes.orderedFullIds);
+            if (wantShuffle && allIds.size() > 1) {
+                Collections.shuffle(allIds);
+            }
+            int firstBatch = Math.min(60, allIds.size());
+            List<YandexMusicApi.TrackItem> tracks = firstBatch > 0
+                    ? YandexMusicApi.fetchTracksByFullIds(token, allIds.subList(0, firstBatch))
+                    : new ArrayList<>();
+            if (seq != playSeq.get()) return;
+            if (tracks.isEmpty()) {
                 main.post(() -> {
                     toast(I18n.t("Список «Мне нравится» пуст или недоступен", "Liked tracks empty or unavailable"));
                     stopAndShutdown();
                 });
                 return;
             }
+            synchronized (pendingLikedFullIds) {
+                pendingLikedFullIds.clear();
+                pendingLikedFullIds.addAll(allIds);
+                pendingLikedCursor = firstBatch;
+            }
             main.post(() -> {
                 if (seq != playSeq.get()) return;
-                queue.clear();
-                queue.addAll(lr.tracks);
+                synchronized (queue) {
+                    queue.clear();
+                    queue.addAll(tracks);
+                }
                 queueIndex = 0;
                 playCurrentYandexTrack();
             });
+        });
+    }
+
+    private void prefetchNextLikedBatch(String token) {
+        final List<String> chunk;
+        synchronized (pendingLikedFullIds) {
+            if (fetchingMoreLikes || pendingLikedCursor >= pendingLikedFullIds.size()) return;
+            int end = Math.min(pendingLikedFullIds.size(), pendingLikedCursor + 60);
+            chunk = new ArrayList<>(pendingLikedFullIds.subList(pendingLikedCursor, end));
+            pendingLikedCursor = end;
+            fetchingMoreLikes = true;
+        }
+        io.execute(() -> {
+            try {
+                List<YandexMusicApi.TrackItem> more = YandexMusicApi.fetchTracksByFullIds(token, chunk);
+                if (!more.isEmpty()) {
+                    main.post(() -> {
+                        if (mode == MODE_LIST && isLikesMode()) {
+                            synchronized (queue) {
+                                queue.addAll(more);
+                            }
+                            refreshPublishedState();
+                        }
+                    });
+                }
+            } finally {
+                fetchingMoreLikes = false;
+            }
         });
     }
 
@@ -574,12 +677,15 @@ public final class AirAudioService extends Service {
             return;
         }
         final int seq = playSeq.incrementAndGet();
+        consecutiveErrors = 0;
+        clearPendingLikes();
         mode = MODE_LIST;
         sourceLabel = I18n.t("Яндекс Музыка · ", "Yandex Music · ") + (title != null ? title : "");
         currentRadio = null;
         isBuffering = true;
         publishState(title != null ? title : I18n.t("Плейлист...", "Playlist..."), sourceLabel);
 
+        final boolean wantShuffle = prefs.isShuffle();
         io.execute(() -> {
             List<YandexMusicApi.TrackItem> tracks = YandexMusicApi.fetchPlaylistTracks(token, ownerUid, kind);
             if (seq != playSeq.get()) return;
@@ -590,10 +696,15 @@ public final class AirAudioService extends Service {
                 });
                 return;
             }
+            if (wantShuffle && tracks.size() > 1) {
+                Collections.shuffle(tracks);
+            }
             main.post(() -> {
                 if (seq != playSeq.get()) return;
-                queue.clear();
-                queue.addAll(tracks);
+                synchronized (queue) {
+                    queue.clear();
+                    queue.addAll(tracks);
+                }
                 queueIndex = 0;
                 playCurrentYandexTrack();
             });
@@ -606,16 +717,29 @@ public final class AirAudioService extends Service {
             return;
         }
         playSeq.incrementAndGet();
+        consecutiveErrors = 0;
+        clearPendingLikes();
         mode = MODE_LIST;
         sourceLabel = I18n.t("Яндекс Музыка · ", "Yandex Music · ") + (title != null ? title : "");
         currentRadio = null;
-        queue.clear();
-        queue.addAll(tracks);
-        queueIndex = Math.max(0, Math.min(startIdx, queue.size() - 1));
+        List<YandexMusicApi.TrackItem> copy = new ArrayList<>(tracks);
+        int clampedIdx = Math.max(0, Math.min(startIdx, copy.size() - 1));
+        if (prefs.isShuffle() && copy.size() > 1) {
+            YandexMusicApi.TrackItem picked = copy.remove(clampedIdx);
+            Collections.shuffle(copy);
+            copy.add(0, picked);
+            clampedIdx = 0;
+        }
+        synchronized (queue) {
+            queue.clear();
+            queue.addAll(copy);
+        }
+        queueIndex = clampedIdx;
         playCurrentYandexTrack();
     }
 
     private void startRadio(int idx) {
+        clearPendingLikes();
         radioList = YandexMusicApi.getAllRadioStations(prefs);
         if (radioList.isEmpty()) {
             stopAndShutdown();
@@ -636,11 +760,25 @@ public final class AirAudioService extends Service {
     }
 
     private void playCurrentYandexTrack() {
-        if (queueIndex < 0 || queueIndex >= queue.size()) {
-            stopAndShutdown();
-            return;
+        final YandexMusicApi.TrackItem tr;
+        final String tailFullIdForPrefetch;
+        final boolean needWavePrefetch;
+        final boolean needLikesPrefetch;
+        synchronized (queue) {
+            // Keep long My Wave sessions memory-bounded by trimming old already-played tracks
+            if (mode == MODE_WAVE && queueIndex > 25 && queue.size() > 45) {
+                queue.subList(0, 15).clear();
+                queueIndex -= 15;
+            }
+            if (queueIndex < 0 || queueIndex >= queue.size()) {
+                stopAndShutdown();
+                return;
+            }
+            tr = queue.get(queueIndex);
+            needWavePrefetch = (mode == MODE_WAVE && queueIndex >= queue.size() - 3 && !fetchingMoreWave);
+            tailFullIdForPrefetch = needWavePrefetch ? queue.get(queue.size() - 1).fullId() : "";
+            needLikesPrefetch = (mode == MODE_LIST && isLikesMode() && queueIndex >= queue.size() - 6);
         }
-        final YandexMusicApi.TrackItem tr = queue.get(queueIndex);
         final String token = prefs.getYandexToken();
         final int seq = playSeq.incrementAndGet();
 
@@ -649,14 +787,16 @@ public final class AirAudioService extends Service {
         currentArt = null;
         isBuffering = true;
         isPlaying = false;
+        streamRetriedForCurrent = false;
         if (mode == MODE_WAVE) {
             recordWavePlayed(tr);
         }
         publishState(tr.title, tr.artist);
 
-        if (mode == MODE_WAVE && queueIndex >= queue.size() - 3 && !fetchingMoreWave) {
-            YandexMusicApi.TrackItem tailTr = queue.get(queue.size() - 1);
-            prefetchNextWaveBatch(token, tailTr.fullId());
+        if (needWavePrefetch && !tailFullIdForPrefetch.isEmpty()) {
+            prefetchNextWaveBatch(token, tailFullIdForPrefetch);
+        } else if (needLikesPrefetch) {
+            prefetchNextLikedBatch(token);
         }
 
         io.execute(() -> {
@@ -665,9 +805,19 @@ public final class AirAudioService extends Service {
             if (streamUrl == null || streamUrl.isEmpty()) {
                 main.post(() -> {
                     if (seq != playSeq.get()) return;
-                    toast(I18n.t("Трек недоступен (нужен Яндекс Плюс) — пропускаем",
-                            "Track unavailable (Yandex Plus required) — skipping"));
-                    if (queueIndex + 1 < queue.size()) {
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= 3) {
+                        isBuffering = false;
+                        isPlaying = false;
+                        toast(I18n.t("Нет связи с Яндекс Музыкой — проверьте сеть или Плюс",
+                                "Cannot reach Yandex Music — check network or Plus"));
+                        publishState(tr.title, tr.artist);
+                        return;
+                    }
+                    toast(I18n.t("Трек недоступен — пропускаем", "Track unavailable — skipping"));
+                    boolean hasNext;
+                    synchronized (queue) { hasNext = queueIndex + 1 < queue.size(); }
+                    if (hasNext) {
                         queueIndex++;
                         playCurrentYandexTrack();
                     } else {
@@ -786,9 +936,10 @@ public final class AirAudioService extends Service {
             mp.setDataSource(url);
             mp.setOnPreparedListener(p -> {
                 if (seq != playSeq.get()) {
-                    try { p.release(); } catch (Exception ignored) {}
+                    try { releaser.execute(() -> { try { p.release(); } catch (Exception ignored) {} }); } catch (Exception ignored) {}
                     return;
                 }
+                consecutiveErrors = 0;
                 isBuffering = false;
                 isPlaying = true;
                 try { attachEqualizer(p.getAudioSessionId(), prefs.getEqPreset()); } catch (Throwable ignored) {}
@@ -809,23 +960,46 @@ public final class AirAudioService extends Service {
                     if (rep == Prefs.REPEAT_ONE && currentTrack != null) {
                         playCurrentYandexTrack();
                     } else {
-                        nextInternal();
+                        nextInternal(true);
                     }
                 } else if (mode == MODE_RADIO) {
-                    startRadio(radioIndex);
+                    scheduleRadioReconnect(seq, title, subtitle);
                 }
             });
             mp.setOnErrorListener((p, what, extra) -> {
                 if (seq != playSeq.get()) return true;
                 isBuffering = false;
                 isPlaying = false;
-                toast(I18n.t("Ошибка воспроизведения потока", "Audio stream error"));
-                if ((mode == MODE_WAVE || mode == MODE_LIST) && queueIndex + 1 < queue.size()) {
-                    queueIndex++;
-                    playCurrentYandexTrack();
-                } else {
-                    publishState(title, subtitle);
+                if (mode == MODE_RADIO) {
+                    scheduleRadioReconnect(seq, title, subtitle);
+                    return true;
                 }
+                // One automatic URL re-resolve handles expired Yandex CDN links after long pauses
+                if ((mode == MODE_WAVE || mode == MODE_LIST) && currentTrack != null && !streamRetriedForCurrent) {
+                    streamRetriedForCurrent = true;
+                    final int retrySeq = seq;
+                    final YandexMusicApi.TrackItem retryTrack = currentTrack;
+                    final String tok = prefs.getYandexToken();
+                    main.postDelayed(() -> {
+                        if (retrySeq != playSeq.get() || retryTrack != currentTrack) return;
+                        isBuffering = true;
+                        publishState(retryTrack.title, retryTrack.artist);
+                        io.execute(() -> {
+                            String freshUrl = YandexMusicApi.resolveStreamUrl(tok, retryTrack.id, prefs.isAudioHighQuality());
+                            if (retrySeq != playSeq.get()) return;
+                            main.post(() -> {
+                                if (retrySeq != playSeq.get()) return;
+                                if (freshUrl != null && !freshUrl.isEmpty()) {
+                                    streamAudioUrl(retrySeq, freshUrl, retryTrack.title, retryTrack.artist);
+                                } else {
+                                    handleTrackStreamFailure(retryTrack.title, retryTrack.artist);
+                                }
+                            });
+                        });
+                    }, 600L);
+                    return true;
+                }
+                handleTrackStreamFailure(title, subtitle);
                 return true;
             });
             player = mp;
@@ -878,30 +1052,78 @@ public final class AirAudioService extends Service {
         }
     }
 
-    private void nextInternal() {
+    private void handleTrackStreamFailure(String title, String subtitle) {
+        consecutiveErrors++;
+        if (consecutiveErrors >= 3) {
+            isBuffering = false;
+            isPlaying = false;
+            toast(I18n.t("Поток прерван — проверьте Wi-Fi/интернет", "Stream interrupted — check Wi-Fi"));
+            publishState(title, subtitle);
+            return;
+        }
+        toast(I18n.t("Ошибка воспроизведения потока", "Audio stream error"));
+        boolean hasNext;
+        synchronized (queue) { hasNext = (mode == MODE_WAVE || mode == MODE_LIST) && queueIndex + 1 < queue.size(); }
+        if (hasNext) {
+            queueIndex++;
+            playCurrentYandexTrack();
+        } else {
+            publishState(title, subtitle);
+        }
+    }
+
+    private void scheduleRadioReconnect(int seq, String title, String subtitle) {
+        consecutiveErrors++;
+        if (consecutiveErrors > 3) {
+            isBuffering = false;
+            isPlaying = false;
+            toast(I18n.t("Радиостанция временно недоступна", "Radio station temporarily unavailable"));
+            publishState(title, subtitle);
+            return;
+        }
+        long delayMs = consecutiveErrors == 1 ? 2000L : (consecutiveErrors == 2 ? 5000L : 10000L);
+        isBuffering = true;
+        isPlaying = false;
+        publishState(title, subtitle);
+        main.postDelayed(() -> {
+            if (seq == playSeq.get() && mode == MODE_RADIO) {
+                startRadio(radioIndex);
+            }
+        }, delayMs);
+    }
+
+    private void nextInternal(boolean fromCompletion) {
+        if (!fromCompletion) consecutiveErrors = 0;
         if (mode == MODE_RADIO) {
+            consecutiveErrors = 0;
             startRadio(radioIndex + 1);
             return;
         }
-        if (mode == MODE_WAVE && currentTrack != null) {
+        if (mode == MODE_WAVE && currentTrack != null && !fromCompletion) {
             final String fid = currentTrack.fullId();
             final String bid = waveBatchId;
             final String tok = prefs.getYandexToken();
             final double playedSec = Math.max(0.5, getPositionMs() / 1000.0);
             io.execute(() -> YandexMusicApi.sendWaveFeedback(tok, bid, "skip", fid, playedSec));
         }
-        if (queue.isEmpty()) return;
-        if (queueIndex + 1 < queue.size()) {
+        int qSize;
+        synchronized (queue) { qSize = queue.size(); }
+        if (qSize == 0) return;
+
+        if (queueIndex + 1 < qSize) {
             queueIndex++;
             playCurrentYandexTrack();
         } else if (mode == MODE_WAVE) {
             startWave();
-        } else if (prefs.getRepeatMode() == Prefs.REPEAT_ALL) {
+        } else if (prefs.getRepeatMode() == Prefs.REPEAT_ALL || !fromCompletion) {
             queueIndex = 0;
             playCurrentYandexTrack();
         } else {
-            queueIndex = 0;
-            playCurrentYandexTrack();
+            // REPEAT_OFF + reached end of playlist naturally -> pause cleanly instead of endless loop
+            isPlaying = false;
+            isBuffering = false;
+            refreshPublishedState();
+            toast(I18n.t("Плейлист завершён", "Playlist finished"));
         }
     }
 
@@ -928,7 +1150,7 @@ public final class AirAudioService extends Service {
         likedIds.remove(tid);
         toast(I18n.t("Больше не будем предлагать", "Won't recommend this track"));
         io.execute(() -> YandexMusicApi.dislikeTrack(token, uid, tid, bid, fid));
-        nextInternal();
+        nextInternal(false);
     }
 
     private void setSleepTimerInternal(int minutes) {
@@ -942,11 +1164,14 @@ public final class AirAudioService extends Service {
     }
 
     private void prevInternal() {
+        consecutiveErrors = 0;
         if (mode == MODE_RADIO) {
             startRadio(radioIndex - 1);
             return;
         }
-        if (queue.isEmpty()) return;
+        synchronized (queue) {
+            if (queue.isEmpty()) return;
+        }
         MediaPlayer mp = player;
         if (mp != null) {
             try {
@@ -990,6 +1215,8 @@ public final class AirAudioService extends Service {
         playSeq.incrementAndGet();
         main.removeCallbacks(sleepCheckRunnable);
         sleepDeadlineMs = 0L;
+        consecutiveErrors = 0;
+        clearPendingLikes();
         mode = MODE_NONE;
         currentTrack = null;
         currentRadio = null;
@@ -1036,15 +1263,21 @@ public final class AirAudioService extends Service {
             long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                     | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP;
+            if (mode != MODE_RADIO) actions |= PlaybackState.ACTION_SEEK_TO;
             int pb = isBuffering ? PlaybackState.STATE_BUFFERING
                     : (isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
+            long pos = mode == MODE_RADIO ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : getPositionMs();
             mediaSession.setPlaybackState(new PlaybackState.Builder()
                     .setActions(actions)
-                    .setState(pb, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .setState(pb, pos, isPlaying ? 1f : 0f)
                     .build());
             MediaMetadata.Builder mb = new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, artist);
+            long dur = getDurationMs();
+            if (dur > 0L) {
+                mb.putLong(MediaMetadata.METADATA_KEY_DURATION, dur);
+            }
             if (currentArt != null && !currentArt.isRecycled()) {
                 mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, currentArt);
             }

@@ -13,12 +13,12 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 <p>
   <a href="https://github.com/kudaevE/AirTV-Launcher/releases/latest">
-    <img src="https://img.shields.io/badge/Download-v6.0.1-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v6.0.1" />
+    <img src="https://img.shields.io/badge/Download-v6.1.0-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download v6.1.0" />
   </a>
   <a href="https://github.com/kudaevE/AirTV-Launcher/actions/workflows/build.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/kudaevE/AirTV-Launcher/build.yml?branch=main&style=for-the-badge&label=CI%20Build" alt="CI Build" />
   </a>
-  <img src="https://img.shields.io/badge/APK-301%20KB-14161B?style=for-the-badge" alt="APK Size 301 KB" />
+  <img src="https://img.shields.io/badge/APK-313%20KB-14161B?style=for-the-badge" alt="APK Size 313 KB" />
   <img src="https://img.shields.io/badge/Android%20TV-8.0%20–%2015%2B-14161B?style=for-the-badge" alt="Android TV 8.0+" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/Apache-2.0-14161B?style=for-the-badge" alt="Apache 2.0 License" />
@@ -51,9 +51,9 @@ zero ads, zero recommendations, zero Gradle bloat, and `0%` background CPU.
 
 Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter on 1–1.5 GB TVs due to ad carousels and endless recommendation feeds. **AirTV** is compiled directly against the bare Android SDK (`aapt2 → javac → d8`) with zero third-party dependencies and drops to `0% CPU` the instant you start watching a movie or playing a game.
 
-| Metric | AirTV Launcher 6.0 | Stock Android TV / Google TV |
+| Metric | AirTV Launcher 6.1 | Stock Android TV / Google TV |
 | :--- | :--- | :--- |
-| **APK Size** | **~301 KB** *(Manrope, Yandex Music TV Hub + Player + Karaoke + EQ + SFX + QR/APK)* | 60 – 150+ MB |
+| **APK Size** | **~313 KB** *(Manrope, Yandex Music TV Hub + Player + Karaoke + EQ + SFX + QR/APK)* | 60 – 150+ MB |
 | **RAM Footprint** | **~27–50 MB PSS** *(Java Heap ~3–4 MB)* | 80 – 250+ MB |
 | **External Libraries** | **0** *(Pure Java 11 — no Gradle, AndroidX, or Kotlin)* | Play Services, ads, telemetry |
 | **Background Load** | **0% CPU** & **0 open ports** when idle | Constant background feed polling |
@@ -152,7 +152,7 @@ Stock Android TV and Google TV launchers consume up to 250 MB of RAM and stutter
         <li><b>Apple TV Glass Sheen & Colored Card Halo</b> — subtle diagonal specular sweep and accent rim glow on focused cards.</li>
         <li><b>Native Yandex Music + HTTPS TV Radio (0% WebView)</b> — true background playback on Home & OLED Clock via Android <code>MediaPlayer</code>: <b>My Wave</b>, <b>Liked tracks</b>, playlists, search, <code>♥</code> likes, plus 8 verified HTTPS MP3 radio stations (+ custom URLs).</li>
         <li><b>Phone Wi-Fi APK Sideloader (QR)</b> — stream any <code>.apk</code> up to 250 MB from your phone with a 16 KB buffer (zero OOM on 1 GB TVs) straight into Android's package installer — replaces <i>Send Files to TV</i>.</li>
-        <li><b>Phone Wi-Fi Configurator (QR)</b> — random 4-digit session token; runs <i>only</i> while the QR sheet is open (<code>0% CPU</code> and port closed on dismiss).</li>
+        <li><b>Phone Wi-Fi Remote & Configurator (QR)</b> — search Yandex Music tracks from your phone keyboard, tune My Wave / EQ / Sleep Timer, sideload APKs, and upload up to 16 MB wallpapers with VPN-safe LAN IP detection (<code>0% CPU</code> and port closed on dismiss).</li>
         <li><b>Custom Wallpapers</b> — upload from your phone or drop <code>Download/airtv-wallpaper.jpg</code> with an automatic cinema readability vignette.</li>
         <li><b>5 Accent Palettes</b> — <i>Emerald</i>, <i>Champagne</i>, <i>Ice Blue</i>, <i>Warm Amber</i>, and <i>Monochrome</i>.</li>
         <li><b>3–6 Grid Columns & Pure Posters</b> — Large <code>3-column</code> mode for 32" TVs & parents, optional hidden labels, and <b>custom app renaming</b>.</li>

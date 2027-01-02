@@ -1,6 +1,8 @@
 package com.airtv.launcher;
 
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +25,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
@@ -35,8 +38,10 @@ import java.util.concurrent.TimeUnit;
  * On-demand zero-dependency local Wi-Fi HTTP configurator (0% CPU & 0 open ports when closed).
  * Supports:
  * - Zero-OOM streaming Wi-Fi APK installer from phone (up to 250 MB using only 16 KB buffer!)
- * - Native Yandex Music OAuth connect, My Wave / Likes / Search & playback controls + custom TV Radio
- * - Themes, custom wallpapers, columns 3-6, accents, weather city, app rename/pin/hide, JSON backup
+ * - Native Yandex Music OAuth connect, phone-keyboard Track Search, My Wave mood/character/lang tuner,
+ *   5-band EQ, Sleep Timer, Likes & playback controls + custom TV Radio
+ * - Themes, downscaled custom wallpapers (up to 16 MB phone photos), columns 3-6, accents, city, apps, JSON backup
+ * - VPN-safe LAN IPv4 discovery (skips tun/wg/ppp VPN tunnels so QR always points to real Wi-Fi/Ethernet IP!)
  */
 public final class WebConfigServer {
 
@@ -46,6 +51,7 @@ public final class WebConfigServer {
 
     private static final int DEFAULT_PORT = 8765;
     private static final int MAX_BODY_BYTES = 6 * 1024 * 1024;
+    private static final int MAX_WALLPAPER_BYTES = 16 * 1024 * 1024;
     private static final long MAX_APK_BYTES = 260L * 1024L * 1024L;
 
     private final MainActivity host;
@@ -57,6 +63,8 @@ public final class WebConfigServer {
     private volatile boolean running;
     private Thread acceptThread;
     private int boundPort;
+    private volatile List<YandexMusicApi.TrackItem> lastPhoneSearchTracks = Collections.emptyList();
+    private volatile String lastPhoneSearchQuery = "";
 
     public WebConfigServer(MainActivity host, StatusListener statusListener) {
         this.host = host;
@@ -162,8 +170,14 @@ public final class WebConfigServer {
                 return;
             }
 
+            // Stream large phone wallpapers (up to 16 MB) to temp file and downscale cleanly to 1080p
+            if ("/api/wallpaper".equals(sub) && "POST".equals(method)) {
+                handleStreamWallpaper(in, contentLength, out);
+                return;
+            }
+
             if (contentLength > MAX_BODY_BYTES) {
-                sendText(out, 413, "text/plain; charset=utf-8", "Payload too large");
+                sendText(out, 413, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Файл слишком большой (макс. 6 МБ)\"}");
                 return;
             }
             int lenInt = (int) Math.max(0L, contentLength);
@@ -190,9 +204,6 @@ public final class WebConfigServer {
             } else if ("/api/city".equals(sub) && "POST".equals(method)) {
                 handleSetCity(new String(body, StandardCharsets.UTF_8));
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
-            } else if ("/api/wallpaper".equals(sub) && "POST".equals(method)) {
-                boolean ok = handleUploadWallpaper(body);
-                sendText(out, ok ? 200 : 400, "application/json; charset=utf-8", ok ? "{\"ok\":true}" : "{\"ok\":false}");
             } else if ("/api/wallpaper".equals(sub) && "DELETE".equals(method)) {
                 handleClearWallpaper();
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
@@ -202,6 +213,8 @@ public final class WebConfigServer {
                 AirAudioService.stopPlayback(host);
                 host.getPrefs().clearYandexAccount();
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/music/search".equals(sub) && "GET".equals(method)) {
+                sendText(out, 200, "application/json; charset=utf-8", handleMusicSearch(query));
             } else if ("/api/music/cmd".equals(sub) && "POST".equals(method)) {
                 handleMusicCommand(new String(body, StandardCharsets.UTF_8));
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
@@ -327,6 +340,30 @@ public final class WebConfigServer {
         }
     }
 
+    private String handleMusicSearch(String query) {
+        String q = extractQueryParam(query, "q");
+        JSONArray arr = new JSONArray();
+        if (q.trim().length() < 2) return "[]";
+        String token = host.getPrefs().getYandexToken();
+        if (token.isEmpty()) return "[]";
+        List<YandexMusicApi.TrackItem> found = YandexMusicApi.searchTracks(token, q);
+        lastPhoneSearchTracks = found;
+        lastPhoneSearchQuery = q.trim();
+        for (int i = 0; i < found.size(); i++) {
+            YandexMusicApi.TrackItem t = found.get(i);
+            try {
+                JSONObject o = new JSONObject();
+                o.put("idx", i);
+                o.put("title", t.title);
+                o.put("artist", t.artist);
+                long sec = Math.max(0L, t.durationMs / 1000L);
+                o.put("dur", sec > 0 ? String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L) : "");
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        return arr.toString();
+    }
+
     private void handleMusicCommand(String body) {
         try {
             JSONObject o = new JSONObject(body);
@@ -337,6 +374,25 @@ public final class WebConfigServer {
                 AirAudioService.playYandexLikes(host);
             } else if ("radio".equals(cmd)) {
                 AirAudioService.playRadioStation(host, o.optInt("idx", 0));
+            } else if ("playSearch".equals(cmd)) {
+                int idx = o.optInt("idx", 0);
+                List<YandexMusicApi.TrackItem> list = lastPhoneSearchTracks;
+                if (list != null && idx >= 0 && idx < list.size()) {
+                    AirAudioService.playYandexTrackList(host,
+                            lastPhoneSearchQuery.isEmpty() ? I18n.t("Поиск", "Search") : lastPhoneSearchQuery,
+                            list, idx);
+                }
+            } else if ("waveCfg".equals(cmd)) {
+                String mood = o.optString("mood", host.getPrefs().getWaveMood());
+                String div = o.optString("div", host.getPrefs().getWaveDiversity());
+                String lang = o.optString("lang", host.getPrefs().getWaveLang());
+                AirAudioService.applyWaveSettingsAndRestart(host, mood, div, lang);
+            } else if ("eq".equals(cmd)) {
+                AirAudioService.applyEqualizerPreset(host, o.optInt("preset", 0));
+            } else if ("sleep".equals(cmd)) {
+                AirAudioService.setSleepTimerMinutes(host, o.optInt("min", 0));
+            } else if ("openPlayer".equals(cmd)) {
+                main.post(() -> host.showOverlay(NowPlayingOverlay.build(host, host), null));
             } else if ("toggle".equals(cmd)) {
                 MediaControlHub.get().togglePlayPause(host);
             } else if ("next".equals(cmd)) {
@@ -389,6 +445,14 @@ public final class WebConfigServer {
             root.put("hasWallpaper", !p.getWallpaperPath().isEmpty());
             root.put("ymConnected", p.hasYandexToken());
             root.put("ymLogin", p.getYandexLogin());
+            root.put("waveMood", p.getWaveMood());
+            root.put("waveDiv", p.getWaveDiversity());
+            root.put("waveLang", p.getWaveLang());
+            root.put("eqPreset", p.getEqPreset());
+            root.put("sleepMin", AirAudioService.getSleepTimerRemainingMin());
+            JSONArray eqArr = new JSONArray();
+            for (int i = 0; i < Prefs.EQ_COUNT; i++) eqArr.put(Prefs.eqPresetName(i));
+            root.put("eqNames", eqArr);
 
             MediaControlHub.TrackState ts = MediaControlHub.get().getState();
             JSONObject np = new JSONObject();
@@ -497,13 +561,19 @@ public final class WebConfigServer {
         } catch (Exception ignored) {}
     }
 
-    private String handleSearchCity(String query) {
-        String q = "";
+    private static String extractQueryParam(String query, String key) {
+        if (query == null || query.isEmpty()) return "";
+        String prefix = key + "=";
         for (String kv : query.split("&")) {
-            if (kv.startsWith("q=")) {
-                try { q = URLDecoder.decode(kv.substring(2), "UTF-8"); } catch (Exception ignored) {}
+            if (kv.startsWith(prefix)) {
+                try { return URLDecoder.decode(kv.substring(prefix.length()), "UTF-8"); } catch (Exception ignored) {}
             }
         }
+        return "";
+    }
+
+    private String handleSearchCity(String query) {
+        String q = extractQueryParam(query, "q");
         final JSONArray out = new JSONArray();
         if (q.trim().length() < 2) return "[]";
         CountDownLatch latch = new CountDownLatch(1);
@@ -534,18 +604,70 @@ public final class WebConfigServer {
         } catch (Exception ignored) {}
     }
 
-    private boolean handleUploadWallpaper(byte[] data) {
-        if (data == null || data.length < 256) return false;
-        try {
-            File f = new File(host.getFilesDir(), "custom_wallpaper.img");
-            try (FileOutputStream fos = new FileOutputStream(f)) {
-                fos.write(data);
+    private void handleStreamWallpaper(InputStream in, long contentLength, OutputStream out) throws IOException {
+        if (contentLength < 256 || contentLength > MAX_WALLPAPER_BYTES) {
+            sendText(out, 413, "application/json; charset=utf-8",
+                    "{\"ok\":false,\"error\":\"Фото должно быть от 1 КБ до 16 МБ\"}");
+            return;
+        }
+        File tmp = new File(host.getCacheDir(), "airtv-wall.tmp");
+        long written = 0L;
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[16384];
+            long rem = contentLength;
+            while (rem > 0) {
+                int r = in.read(buf, 0, (int) Math.min(buf.length, rem));
+                if (r < 0) break;
+                fos.write(buf, 0, r);
+                written += r;
+                rem -= r;
             }
-            host.getPrefs().setWallpaperPath(f.getAbsolutePath());
-            main.post(() -> host.applyThemeBackground());
-            return true;
         } catch (Exception e) {
-            return false;
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 500, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Обрыв загрузки\"}");
+            return;
+        }
+        if (written < contentLength) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 400, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Неполный файл\"}");
+            return;
+        }
+        try {
+            // Validate & downscale huge camera images to 1920x1080 JPEG so 1 GB TVs never OOM
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(tmp.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                tmp.delete();
+                sendText(out, 400, "application/json; charset=utf-8",
+                        "{\"ok\":false,\"error\":\"Файл не является изображением (JPG/PNG/WebP)\"}");
+                return;
+            }
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 1920 && bounds.outHeight / (sample * 2) >= 1080) {
+                sample *= 2;
+            }
+            BitmapFactory.Options dec = new BitmapFactory.Options();
+            dec.inSampleSize = sample;
+            dec.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeFile(tmp.getAbsolutePath(), dec);
+            tmp.delete();
+            if (bmp == null) {
+                sendText(out, 400, "application/json; charset=utf-8",
+                        "{\"ok\":false,\"error\":\"Не удалось декодировать изображение\"}");
+                return;
+            }
+            File dst = new File(host.getFilesDir(), "custom_wallpaper.img");
+            try (FileOutputStream fos = new FileOutputStream(dst)) {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos);
+            }
+            bmp.recycle();
+            host.getPrefs().setWallpaperPath(dst.getAbsolutePath());
+            main.post(() -> host.applyThemeBackground());
+            sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+        } catch (Throwable t) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 500, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Ошибка обработки фото\"}");
         }
     }
 
@@ -584,22 +706,52 @@ public final class WebConfigServer {
         out.flush();
     }
 
+    static boolean isVpnOrVirtualInterface(String ifName) {
+        if (ifName == null) return false;
+        String n = ifName.toLowerCase(Locale.US);
+        return n.startsWith("tun") || n.startsWith("tap") || n.startsWith("wg")
+                || n.startsWith("ppp") || n.startsWith("utun") || n.startsWith("dummy")
+                || n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("v4-")
+                || n.startsWith("ipsec") || n.startsWith("sit") || n.startsWith("lo");
+    }
+
+    static int scoreLanInterface(String ifName, String ip) {
+        if (ip == null || ip.isEmpty() || isVpnOrVirtualInterface(ifName)) return -1;
+        String n = ifName != null ? ifName.toLowerCase(Locale.US) : "";
+        int score = 10;
+        if (n.startsWith("wlan") || n.startsWith("eth") || n.startsWith("en")) score += 50;
+        if (ip.startsWith("192.168.")) score += 30;
+        else if (ip.startsWith("172.")) score += 15;
+        else if (ip.startsWith("10.")) score += 10;
+        return score;
+    }
+
     public static String findLocalIpv4() {
+        String bestIp = null;
+        int bestScore = -1;
+        String fallbackIp = null;
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             while (ifaces != null && ifaces.hasMoreElements()) {
                 NetworkInterface ni = ifaces.nextElement();
                 if (!ni.isUp() || ni.isLoopback() || ni.isVirtual()) continue;
+                String ifName = ni.getName();
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress addr = addrs.nextElement();
                     if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && addr.isSiteLocalAddress()) {
-                        return addr.getHostAddress();
+                        String ip = addr.getHostAddress();
+                        if (fallbackIp == null) fallbackIp = ip;
+                        int sc = scoreLanInterface(ifName, ip);
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestIp = ip;
+                        }
                     }
                 }
             }
         } catch (Exception ignored) {}
-        return null;
+        return bestIp != null ? bestIp : fallbackIp;
     }
 
     private static String buildMobileHtml(String base) {
@@ -611,22 +763,60 @@ public final class WebConfigServer {
                 + "h1{font-size:22px;font-weight:500;margin:4px 0 4px}p.sub{color:#8c909b;font-size:13px;margin:0 0 18px}"
                 + ".card{background:#111319;border:1px solid #222530;border-radius:16px;padding:16px;margin-bottom:14px}"
                 + ".card h2{font-size:13px;color:#8c909b;font-weight:600;margin:0 0 12px;text-transform:uppercase;letter-spacing:.06em}"
-                + ".chips{display:flex;flex-wrap:wrap;gap:8px}"
-                + ".chip{background:#1a1d26;color:#d4d7df;border:1px solid #2a2e3b;border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer}"
+                + ".chips{display:flex;flex-wrap:wrap;gap:7px}"
+                + ".chip{background:#1a1d26;color:#d4d7df;border:1px solid #2a2e3b;border-radius:10px;padding:7px 11px;font-size:12.5px;cursor:pointer}"
                 + ".chip.on{background:#f2f3f5;color:#090a0d;border-color:#f2f3f5;font-weight:600}"
+                + ".chip.ym{background:#fed42b;color:#0d0d0f;border-color:#fed42b;font-weight:600}"
                 + ".row{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid #1b1e28;gap:8px}"
                 + ".row:first-of-type{border-top:0}"
                 + "input[type=text]{flex:1;background:#181b24;border:1px solid #2c3040;color:#fff;border-radius:10px;padding:9px 12px;font-size:14px;min-width:0}"
                 + "button.btn,a.btn{background:#f2f3f5;color:#090a0d;border:0;border-radius:10px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;display:inline-block}"
+                + "button.ymbtn{background:#fed42b;color:#0d0d0f;border:0;border-radius:10px;padding:9px 14px;font-weight:600;font-size:13px;cursor:pointer}"
                 + "button.ghost{background:#1b1e28;color:#e5e7eb;border:1px solid #2c3040;border-radius:10px;padding:7px 11px;font-size:12px;cursor:pointer}"
                 + ".flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.msg{color:#34d399;font-size:12px;margin-top:8px;min-height:16px}"
                 + ".err{color:#f87171}.bar{height:6px;background:#1d202b;border-radius:4px;overflow:hidden;margin-top:10px;display:none}"
                 + ".bar>div{height:100%;background:#34d399;width:0;transition:width .15s}"
-                + ".hint{font-size:12px;color:#8c909b;line-height:1.45;margin:0 0 10px}"
+                + ".hint{font-size:12px;color:#8c909b;line-height:1.45;margin:0 0 10px}.lbl{font-size:11.5px;color:#8c909b;margin:10px 0 6px}"
+                + ".np{background:#171922;border:1px solid #262a37;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:13px}"
                 + "</style></head><body>"
-                + "<h1>AirTV Launcher</h1><p class='sub'>Установка APK, Яндекс Музыка и настройка ТВ по Wi-Fi</p>"
+                + "<h1>AirTV Launcher</h1><p class='sub'>Пульт Яндекс Музыки, установка APK и настройка ТВ по Wi-Fi</p>"
 
-                // 1. Wi-Fi APK Installer card
+                // 1. Native Yandex Music + Phone Track Search + Wave Tuner + EQ + TV Radio
+                + "<div class='card'><h2>Яндекс Музыка · Пульт с телефона</h2>"
+                + "<div id='ymStatus' class='hint'></div>"
+                + "<div id='npBox' class='np' style='display:none'></div>"
+                + "<div id='ymControls' class='flex' style='margin-bottom:10px'></div>"
+                + "<div id='ymAuthBox'>"
+                + "<p class='hint'>1) Нажмите кнопку ниже, войдите в Яндекс и нажмите «Разрешить».<br>"
+                + "2) Скопируйте <b>всю ссылку из адресной строки</b> (<code>music.yandex.ru/#access_token=...</code>) или сам токен и вставьте сюда:</p>"
+                + "<div class='flex' style='margin-bottom:8px'><a class='ymbtn' target='_blank' rel='noopener' href='" + YandexMusicApi.OAUTH_URL + "' style='text-decoration:none;display:inline-block'>1. Получить токен Яндекса ↗</a></div>"
+                + "<div class='flex'><input type='text' id='ymTok' placeholder='Вставьте ссылку или токен y0_...'>"
+                + "<button class='btn' onclick='connectYandex()'>2. Подключить</button></div></div>"
+
+                + "<div id='ymRemoteBox' style='display:none;border-top:1px solid #1b1e28;padding-top:10px;margin-top:10px'>"
+                + "<div class='lbl' style='margin-top:0'>Поиск трека на ТВ (удобно с клавиатуры телефона):</div>"
+                + "<div class='flex'><input type='text' id='mQuery' placeholder='Название трека или артист' onkeydown='if(event.key===\"Enter\")searchMusic()'>"
+                + "<button class='ymbtn' onclick='searchMusic()'>Найти</button></div>"
+                + "<div id='mResults' style='margin-top:8px'></div>"
+
+                + "<div class='lbl'>Настроение Моей волны:</div><div id='wMood' class='chips'></div>"
+                + "<div class='lbl'>Характер:</div><div id='wDiv' class='chips'></div>"
+                + "<div class='lbl'>Язык:</div><div id='wLang' class='chips'></div>"
+                + "<div class='flex' style='margin-top:10px'><button class='ymbtn' onclick='applyWave()'>Применить и запустить волну</button>"
+                + "<button class='ghost' onclick='mcmd(\"openPlayer\")'>Открыть плеер на ТВ</button></div>"
+
+                + "<div class='lbl'>Эквалайзер (5 полос):</div><div id='eqRow' class='chips'></div>"
+                + "<div class='lbl'>Таймер сна:</div><div id='sleepRow' class='chips'></div>"
+                + "</div>"
+
+                + "<div id='ymMsg' class='msg'></div>"
+                + "<div style='margin-top:12px;border-top:1px solid #1b1e28;padding-top:10px'>"
+                + "<div class='hint' style='margin-bottom:6px'>ТВ-Радио и свои HTTPS станции:</div>"
+                + "<div class='flex'><input type='text' id='radName' placeholder='Название'><input type='text' id='radUrl' placeholder='https://...'>"
+                + "<button class='ghost' onclick='addRadio()'>+ Добавить</button></div>"
+                + "<div id='radioList' style='margin-top:8px'></div></div></div>"
+
+                // 2. Wi-Fi APK Installer card
                 + "<div class='card'><h2>Установка APK на телевизор (Wi-Fi)</h2>"
                 + "<p class='hint'>Заменяет Send Files to TV: выберите любой <code>.apk</code> на телефоне (до 250 МБ) — он передастся напрямую в кэш ТВ и откроется установщик.</p>"
                 + "<div class='flex'><input type='file' id='apkFile' accept='.apk,application/vnd.android.package-archive' style='flex:1;font-size:12px'>"
@@ -634,26 +824,9 @@ public final class WebConfigServer {
                 + "<div id='apkBar' class='bar'><div id='apkBarFill'></div></div>"
                 + "<div id='apkMsg' class='msg'></div></div>"
 
-                // 2. Native Yandex Music + TV Radio card
-                + "<div class='card'><h2>Яндекс Музыка и ТВ-Радио</h2>"
-                + "<div id='ymStatus' class='hint'></div>"
-                + "<div id='ymControls' class='flex' style='margin-bottom:10px'></div>"
-                + "<div id='ymAuthBox'>"
-                + "<p class='hint'>1) Нажмите кнопку ниже, войдите в Яндекс и нажмите «Разрешить».<br>"
-                + "2) Скопируйте <b>всю ссылку из адресной строки</b> (<code>music.yandex.ru/#access_token=...</code>) или сам токен и вставьте сюда:</p>"
-                + "<div class='flex' style='margin-bottom:8px'><a class='btn' target='_blank' rel='noopener' href='" + YandexMusicApi.OAUTH_URL + "'>1. Получить токен Яндекса ↗</a></div>"
-                + "<div class='flex'><input type='text' id='ymTok' placeholder='Вставьте ссылку или токен y0_...'>"
-                + "<button class='btn' onclick='connectYandex()'>2. Подключить</button></div></div>"
-                + "<div id='ymMsg' class='msg'></div>"
-                + "<div style='margin-top:12px;border-top:1px solid #1b1e28;padding-top:10px'>"
-                + "<div class='hint' style='margin-bottom:6px'>Добавить свою HTTPS радиостанцию:</div>"
-                + "<div class='flex'><input type='text' id='radName' placeholder='Название'><input type='text' id='radUrl' placeholder='https://...'>"
-                + "<button class='ghost' onclick='addRadio()'>+ Добавить</button></div>"
-                + "<div id='radioList' style='margin-top:8px'></div></div></div>"
-
                 // 3. Themes & Wallpapers
                 + "<div class='card'><h2>Темы оформления</h2><div id='themes' class='chips'></div></div>"
-                + "<div class='card'><h2>Свои обои</h2>"
+                + "<div class='card'><h2>Свои обои (до 16 МБ)</h2>"
                 + "<div class='flex'><input type='file' id='wallFile' accept='image/*' style='flex:1;font-size:12px'>"
                 + "<button class='btn' onclick='uploadWall()'>Загрузить</button>"
                 + "<button class='ghost' onclick='clearWall()'>Сброс</button></div>"
@@ -670,7 +843,7 @@ public final class WebConfigServer {
 
                 // 5. Weather city
                 + "<div class='card'><h2>Погода — город (<span id='curCity'>—</span>)</h2>"
-                + "<div class='flex'><input type='text' id='cityQ' placeholder='Например: Уфа или Москва'>"
+                + "<div class='flex'><input type='text' id='cityQ' placeholder='Например: Уфа или Москва' onkeydown='if(event.key===\"Enter\")searchCity()'>"
                 + "<button class='btn' onclick='searchCity()'>Найти</button></div>"
                 + "<div id='cityRes' style='margin-top:8px'></div></div>"
 
@@ -682,28 +855,47 @@ public final class WebConfigServer {
                 + "<button class='ghost' onclick='uploadBackup()'>Восстановить</button></div><div id='bakMsg' class='msg'></div></div>"
 
                 + "<script>"
-                + "const B='" + base + "';let S={};"
-                + "async function load(){S=await(await fetch(B+'/api/state')).json();render();}"
+                + "const B='" + base + "';let S={},CITIES=[],SORTED_APPS=[],wM='all',wD='default',wL='any';"
+                + "const MOODS=[['all','Любое'],['active','Бодрое'],['fun','Весёлое'],['calm','Спокойное'],['sad','Грустное']];"
+                + "const DIVS=[['default','Обычный'],['favorite','Любимое'],['discover','Незнакомое'],['popular','Популярное']];"
+                + "const LANGS=[['any','Любой'],['russian','Русский'],['not-russian','Иностранный'],['without-words','Без слов']];"
+                + "const SLEEPS=[[0,'Выкл'],[15,'15м'],[30,'30м'],[45,'45м'],[60,'60м']];"
+                + "function esc(v){return String(v??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}"
+                + "async function load(){S=await(await fetch(B+'/api/state')).json();wM=S.waveMood||'all';wD=S.waveDiv||'default';wL=S.waveLang||'any';render();}"
+                + "function renderWaveChips(){"
+                + "document.getElementById('wMood').innerHTML=MOODS.map(([k,l])=>`<button class='chip ${wM===k?'ym':''}' onclick='wM=\"${k}\";renderWaveChips()'>${l}</button>`).join('');"
+                + "document.getElementById('wDiv').innerHTML=DIVS.map(([k,l])=>`<button class='chip ${wD===k?'ym':''}' onclick='wD=\"${k}\";renderWaveChips()'>${l}</button>`).join('');"
+                + "document.getElementById('wLang').innerHTML=LANGS.map(([k,l])=>`<button class='chip ${wL===k?'ym':''}' onclick='wL=\"${k}\";renderWaveChips()'>${l}</button>`).join('');}"
                 + "function render(){"
-                + "document.getElementById('ymStatus').innerHTML=S.ymConnected?`Подключён аккаунт: <b style='color:#34d399'>${S.ymLogin||'Yandex'}</b>`:'Яндекс Музыка пока не подключена (ТВ-Радио работает без входа).';"
+                + "document.getElementById('ymStatus').innerHTML=S.ymConnected?`Подключён аккаунт: <b style='color:#34d399'>${esc(S.ymLogin||'Yandex')}</b>`:'Яндекс Музыка пока не подключена (ТВ-Радио работает без входа).';"
                 + "document.getElementById('ymAuthBox').style.display=S.ymConnected?'none':'block';"
-                + "let ctl='';if(S.ymConnected){ctl+=`<button class='btn' onclick='mcmd(\"wave\")'>▶ Моя волна</button><button class='ghost' onclick='mcmd(\"likes\")'>♥ Мне нравится</button><button class='ghost' onclick='disconnectYandex()'>Выйти</button>`;}"
-                + "if(S.nowPlaying&&S.nowPlaying.active){ctl+=`<button class='ghost' onclick='mcmd(\"prev\")'>⏮</button><button class='ghost' onclick='mcmd(\"toggle\")'>${S.nowPlaying.playing?'⏸':'▶'}</button><button class='ghost' onclick='mcmd(\"next\")'>⏭</button><button class='ghost' onclick='mcmd(\"stop\")'>■</button>`;}"
+                + "document.getElementById('ymRemoteBox').style.display=S.ymConnected?'block':'none';"
+                + "const np=document.getElementById('npBox');if(S.nowPlaying&&S.nowPlaying.active){np.style.display='block';np.innerHTML=`<b>${esc(S.nowPlaying.title)}</b><div style='color:#9e9ea8;font-size:12px'>${esc(S.nowPlaying.artist)}</div>`;}else{np.style.display='none';}"
+                + "let ctl='';if(S.ymConnected){ctl+=`<button class='ymbtn' onclick='mcmd(\"wave\")'>▶ Моя волна</button><button class='ghost' onclick='mcmd(\"likes\")'>♥ Мне нравится</button><button class='ghost' onclick='disconnectYandex()'>Выйти</button>`;}"
+                + "if(S.nowPlaying&&S.nowPlaying.active){ctl+=`<button class='ghost' onclick='mcmd(\"prev\")'>⏮</button><button class='ghost' onclick='mcmd(\"toggle\")'>${S.nowPlaying.playing?'⏸':'▶'}</button><button class='ghost' onclick='mcmd(\"next\")'>⏭</button>${S.nowPlaying.canLike?`<button class='ghost' onclick='mcmd(\"like\")'>${S.nowPlaying.liked?'♥':'♡'}</button>`:''}<button class='ghost' onclick='mcmd(\"stop\")'>■</button>`;}"
                 + "document.getElementById('ymControls').innerHTML=ctl;"
-                + "document.getElementById('radioList').innerHTML=(S.radio||[]).map(r=>`<div class='row'><span><b>${r.name}</b> <small style='color:#8c909b'>${r.genre}</small></span><div class='flex'><button class='ghost' onclick='mcmd(\"radio\",${r.idx})'>▶</button>${r.custom?`<button class='ghost' onclick='delRadio(${r.customIndex})'>✕</button>`:''}</div></div>`).join('');"
-                + "document.getElementById('themes').innerHTML=S.themes.map((t,i)=>`<button class='chip ${S.theme===i?'on':''}' onclick='set({theme:${i}})'>${t}</button>`).join('');"
+                + "if(S.ymConnected){renderWaveChips();"
+                + "document.getElementById('eqRow').innerHTML=(S.eqNames||[]).map((n,i)=>`<button class='chip ${S.eqPreset===i?'on':''}' onclick='setEq(${i})'>${esc(n)}</button>`).join('');"
+                + "document.getElementById('sleepRow').innerHTML=SLEEPS.map(([m,l])=>`<button class='chip ${(m===0&&!S.sleepMin)||(m>0&&S.sleepMin>0&&Math.abs(S.sleepMin-m)<=7)?'on':''}' onclick='setSleep(${m})'>${l}</button>`).join('');}"
+                + "document.getElementById('radioList').innerHTML=(S.radio||[]).map(r=>`<div class='row'><span><b>${esc(r.name)}</b> <small style='color:#8c909b'>${esc(r.genre)}</small></span><div class='flex'><button class='ghost' onclick='mcmd(\"radio\",${r.idx})'>▶</button>${r.custom?`<button class='ghost' onclick='delRadio(${r.customIndex})'>✕</button>`:''}</div></div>`).join('');"
+                + "document.getElementById('themes').innerHTML=(S.themes||[]).map((t,i)=>`<button class='chip ${S.theme===i?'on':''}' onclick='set({theme:${i}})'>${esc(t)}</button>`).join('');"
                 + "document.getElementById('cols').innerHTML=[3,4,5,6].map(c=>`<button class='chip ${S.columns===c?'on':''}' onclick='set({columns:${c}})'>${c}</button>`).join('');"
-                + "document.getElementById('accents').innerHTML=S.accents.map((a,i)=>`<button class='chip ${S.accent===i?'on':''}' onclick='set({accent:${i}})'><span style='display:inline-block;width:8px;height:8px;border-radius:50%;background:${a.hex};margin-right:6px'></span>${a.name}</button>`).join('');"
+                + "document.getElementById('accents').innerHTML=(S.accents||[]).map((a,i)=>`<button class='chip ${S.accent===i?'on':''}' onclick='set({accent:${i}})'><span style='display:inline-block;width:8px;height:8px;border-radius:50%;background:${esc(a.hex)};margin-right:6px'></span>${esc(a.name)}</button>`).join('');"
                 + "document.getElementById('btnLabels').textContent=S.hideLabels?'Вкл':'Выкл';"
                 + "document.getElementById('btnOverscan').textContent=S.overscan?'Увеличенные':'Стандарт';"
                 + "document.getElementById('btnDigits').textContent=S.digitShortcuts?'Вкл':'Выкл';"
                 + "document.getElementById('curCity').textContent=S.city||'Авто';"
-                + "const sorted=[...S.apps].sort((a,b)=>(b.pinned-a.pinned)||(a.pinIndex-b.pinIndex));"
-                + "document.getElementById('apps').innerHTML=sorted.map(a=>`<div class='row'><div><b>${a.label}</b><div style='font-size:11px;color:#717582'>${a.pkg}</div></div><div class='flex'>"
-                + "<button class='ghost' onclick='appOp(\"${a.pkg}\",\"pin\")'>${a.pinned?'★':'☆'}</button>"
-                + "<button class='ghost' onclick='renameApp(\"${a.pkg}\",\"${a.label.replace(/\"/g,'')}\")'>✎</button>"
-                + "<button class='ghost' onclick='appOp(\"${a.pkg}\",\"hide\",${!a.hidden})'>${a.hidden?'Показать':'Скрыть'}</button></div></div>`).join('');"
+                + "SORTED_APPS=[...(S.apps||[])].sort((a,b)=>(b.pinned-a.pinned)||(a.pinIndex-b.pinIndex));"
+                + "document.getElementById('apps').innerHTML=SORTED_APPS.map((a,i)=>`<div class='row'><div><b>${esc(a.label)}</b><div style='font-size:11px;color:#717582'>${esc(a.pkg)}</div></div><div class='flex'>"
+                + "<button class='ghost' onclick='appOpIdx(${i},\"pin\")'>${a.pinned?'★':'☆'}</button>"
+                + "<button class='ghost' onclick='renameAppIdx(${i})'>✎</button>"
+                + "<button class='ghost' onclick='appOpIdx(${i},\"hide\",${!a.hidden})'>${a.hidden?'Показать':'Скрыть'}</button></div></div>`).join('');"
                 + "}"
+                + "async function searchMusic(){const q=document.getElementById('mQuery').value.trim();if(q.length<2)return;const box=document.getElementById('mResults');box.innerHTML='<div class=\"hint\">Ищем...</div>';const list=await(await fetch(B+'/api/music/search?q='+encodeURIComponent(q))).json();if(!list.length){box.innerHTML='<div class=\"hint\">Ничего не найдено</div>';return;}box.innerHTML=list.map(t=>`<div class='row'><div><b>${esc(t.title)}</b><div style='font-size:11.5px;color:#8c909b'>${esc(t.artist)} ${esc(t.dur)}</div></div><button class='ymbtn' onclick='playSearch(${t.idx})'>▶</button></div>`).join('');}"
+                + "async function playSearch(idx){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'playSearch',idx})});document.getElementById('ymMsg').textContent='Запущено на телевизоре';setTimeout(load,900);}"
+                + "async function applyWave(){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'waveCfg',mood:wM,div:wD,lang:wL})});document.getElementById('ymMsg').textContent='Настройки Моей волны применены!';setTimeout(load,900);}"
+                + "async function setEq(preset){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'eq',preset})});await load();}"
+                + "async function setSleep(min){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'sleep',min})});document.getElementById('ymMsg').textContent=min?`Таймер сна: ${min} мин`:'Таймер сна выключен';setTimeout(load,300);}"
                 + "function uploadApk(){const f=document.getElementById('apkFile').files[0];if(!f)return;const msg=document.getElementById('apkMsg');const bar=document.getElementById('apkBar');const fill=document.getElementById('apkBarFill');bar.style.display='block';fill.style.width='0%';msg.className='msg';msg.textContent='Отправляем '+f.name+'...';const x=new XMLHttpRequest();x.open('POST',B+'/api/install-apk');x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);fill.style.width=p+'%';msg.textContent=`Передача: ${p}% (${(e.loaded/1048576).toFixed(1)} / ${(e.total/1048576).toFixed(1)} МБ)`;}};x.onload=()=>{try{const r=JSON.parse(x.responseText);if(r.ok){fill.style.width='100%';msg.textContent='Готово ('+r.sizeMb+' МБ) — подтвердите установку на экране ТВ!';}else{msg.className='msg err';msg.textContent=r.error||'Ошибка APK';}}catch(e){msg.className='msg err';msg.textContent='Ошибка ответа ТВ';}};x.onerror=()=>{msg.className='msg err';msg.textContent='Ошибка сети — проверьте Wi-Fi/VPN на ТВ';};x.send(f);}"
                 + "async function connectYandex(){const tok=document.getElementById('ymTok').value.trim();if(!tok)return;const m=document.getElementById('ymMsg');m.className='msg';m.textContent='Проверяем токен...';const r=await(await fetch(B+'/api/yandex/auth',{method:'POST',body:JSON.stringify({token:tok})})).json();if(r.ok){m.textContent='Подключено: '+r.login+(r.hasPlus?' (Плюс активен)':' (без Плюса возможны ограничения)');document.getElementById('ymTok').value='';await load();}else{m.className='msg err';m.textContent=r.error||'Неверный токен';}}"
                 + "async function disconnectYandex(){await fetch(B+'/api/yandex/auth',{method:'DELETE'});await load();}"
@@ -712,12 +904,12 @@ public final class WebConfigServer {
                 + "async function delRadio(index){await fetch(B+'/api/radio/remove',{method:'POST',body:JSON.stringify({index})});await load();}"
                 + "async function set(obj){await fetch(B+'/api/settings',{method:'POST',body:JSON.stringify(obj)});await load();}"
                 + "function toggle(k){set({[k]:!S[k]});}"
-                + "async function appOp(pkg,op,hidden){await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg,op,hidden})});await load();}"
-                + "async function renameApp(pkg,cur){const n=prompt('Новое название (пусто = сброс):',cur);if(n===null)return;await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg,op:'rename',label:n})});setTimeout(load,400);}"
-                + "async function searchCity(){const q=document.getElementById('cityQ').value;const res=await(await fetch(B+'/api/city?q='+encodeURIComponent(q))).json();"
-                + "document.getElementById('cityRes').innerHTML=res.map(c=>`<div class='row'><span>${c.name} <small style='color:#8c909b'>${c.sub}</small></span><button class='ghost' onclick='pickCity(${JSON.stringify(c)})'>Выбрать</button></div>`).join('');}"
-                + "async function pickCity(c){await fetch(B+'/api/city',{method:'POST',body:JSON.stringify(c)});document.getElementById('cityRes').innerHTML='';await load();}"
-                + "async function uploadWall(){const f=document.getElementById('wallFile').files[0];if(!f)return;const r=await fetch(B+'/api/wallpaper',{method:'POST',body:f});document.getElementById('wallMsg').textContent=r.ok?'Обои применены на ТВ!':'Ошибка загрузки';}"
+                + "async function appOpIdx(i,op,hidden){const a=SORTED_APPS[i];if(!a)return;await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg:a.pkg,op,hidden})});await load();}"
+                + "async function renameAppIdx(i){const a=SORTED_APPS[i];if(!a)return;const n=prompt('Новое название (пусто = сброс):',a.label);if(n===null)return;await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg:a.pkg,op:'rename',label:n})});setTimeout(load,400);}"
+                + "async function searchCity(){const q=document.getElementById('cityQ').value;CITIES=await(await fetch(B+'/api/city?q='+encodeURIComponent(q))).json();"
+                + "document.getElementById('cityRes').innerHTML=CITIES.map((c,i)=>`<div class='row'><span>${esc(c.name)} <small style='color:#8c909b'>${esc(c.sub)}</small></span><button class='ghost' onclick='pickCity(${i})'>Выбрать</button></div>`).join('');}"
+                + "async function pickCity(i){const c=CITIES[i];if(!c)return;await fetch(B+'/api/city',{method:'POST',body:JSON.stringify(c)});document.getElementById('cityRes').innerHTML='';await load();}"
+                + "async function uploadWall(){const f=document.getElementById('wallFile').files[0];if(!f)return;const m=document.getElementById('wallMsg');m.className='msg';m.textContent='Загружаем фото...';const resp=await fetch(B+'/api/wallpaper',{method:'POST',body:f});let r={};try{r=await resp.json();}catch(e){}if(resp.ok&&r.ok){m.textContent='Обои применены на ТВ!';}else{m.className='msg err';m.textContent=r.error||'Ошибка загрузки (макс. 16 МБ)';}}"
                 + "async function clearWall(){await fetch(B+'/api/wallpaper',{method:'DELETE'});document.getElementById('wallMsg').textContent='Обои сброшены';}"
                 + "async function uploadBackup(){const f=document.getElementById('bakFile').files[0];if(!f)return;const r=await fetch(B+'/api/backup',{method:'POST',body:await f.text()});document.getElementById('bakMsg').textContent=r.ok?'Настройки восстановлены!':'Ошибка файла';await load();}"
                 + "load();</script></body></html>";

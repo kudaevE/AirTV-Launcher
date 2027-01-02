@@ -282,24 +282,32 @@ public final class YandexMusicApi {
         } catch (Exception ignored) {}
     }
 
-    public static LikedResult fetchLikedTracks(String token, String uid, int maxTracks) {
-        List<TrackItem> out = new ArrayList<>();
+    public static final class LikedIdsResult {
+        public final List<String> orderedFullIds;
+        public final Set<String> likedIds;
+
+        public LikedIdsResult(List<String> orderedFullIds, Set<String> likedIds) {
+            this.orderedFullIds = orderedFullIds;
+            this.likedIds = likedIds;
+        }
+    }
+
+    public static LikedIdsResult fetchAllLikedIds(String token, String uid) {
+        List<String> ordered = new ArrayList<>();
         Set<String> likedIds = new HashSet<>();
         if (token == null || token.isEmpty() || uid == null || uid.isEmpty()) {
-            return new LikedResult(out, likedIds);
+            return new LikedIdsResult(ordered, likedIds);
         }
         try {
             JSONObject root = apiGet(token, "/users/" + uid + "/likes/tracks");
-            if (root == null) return new LikedResult(out, likedIds);
+            if (root == null) return new LikedIdsResult(ordered, likedIds);
             JSONObject res = root.optJSONObject("result");
-            if (res == null) return new LikedResult(out, likedIds);
+            if (res == null) return new LikedIdsResult(ordered, likedIds);
             JSONObject lib = res.optJSONObject("library");
-            if (lib == null) return new LikedResult(out, likedIds);
+            if (lib == null) return new LikedIdsResult(ordered, likedIds);
             JSONArray tracks = lib.optJSONArray("tracks");
-            if (tracks == null || tracks.length() == 0) return new LikedResult(out, likedIds);
+            if (tracks == null || tracks.length() == 0) return new LikedIdsResult(ordered, likedIds);
 
-            StringBuilder idsCsv = new StringBuilder();
-            int count = 0;
             for (int i = 0; i < tracks.length(); i++) {
                 JSONObject item = tracks.optJSONObject(i);
                 if (item == null) continue;
@@ -307,27 +315,47 @@ public final class YandexMusicApi {
                 String alb = item.optString("albumId", "");
                 if (id.isEmpty()) continue;
                 likedIds.add(id);
-                if (count < maxTracks) {
-                    if (idsCsv.length() > 0) idsCsv.append(',');
-                    idsCsv.append(alb.isEmpty() ? id : (id + ":" + alb));
-                    count++;
-                }
+                ordered.add(alb.isEmpty() ? id : (id + ":" + alb));
             }
-            if (idsCsv.length() > 0) {
-                String form = "track-ids=" + URLEncoder.encode(idsCsv.toString(), "UTF-8");
-                JSONObject meta = apiPostForm(token, "/tracks", form);
-                if (meta != null) {
-                    JSONArray arr = meta.optJSONArray("result");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            TrackItem t = parseTrack(arr.optJSONObject(i));
-                            if (t != null) out.add(t);
-                        }
+        } catch (Exception ignored) {}
+        return new LikedIdsResult(ordered, likedIds);
+    }
+
+    public static List<TrackItem> fetchTracksByFullIds(String token, List<String> fullIds) {
+        List<TrackItem> out = new ArrayList<>();
+        if (token == null || token.isEmpty() || fullIds == null || fullIds.isEmpty()) return out;
+        try {
+            StringBuilder idsCsv = new StringBuilder();
+            for (int i = 0; i < fullIds.size(); i++) {
+                String fid = fullIds.get(i);
+                if (fid == null || fid.isEmpty()) continue;
+                if (idsCsv.length() > 0) idsCsv.append(',');
+                idsCsv.append(fid);
+            }
+            if (idsCsv.length() == 0) return out;
+            String form = "track-ids=" + URLEncoder.encode(idsCsv.toString(), "UTF-8");
+            JSONObject meta = apiPostForm(token, "/tracks", form);
+            if (meta != null) {
+                JSONArray arr = meta.optJSONArray("result");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        TrackItem t = parseTrack(arr.optJSONObject(i));
+                        if (t != null) out.add(t);
                     }
                 }
             }
         } catch (Exception ignored) {}
-        return new LikedResult(out, likedIds);
+        return out;
+    }
+
+    public static LikedResult fetchLikedTracks(String token, String uid, int maxTracks) {
+        LikedIdsResult ids = fetchAllLikedIds(token, uid);
+        if (ids.orderedFullIds.isEmpty() || maxTracks <= 0) {
+            return new LikedResult(new ArrayList<>(), ids.likedIds);
+        }
+        int limit = Math.min(maxTracks, ids.orderedFullIds.size());
+        List<TrackItem> tracks = fetchTracksByFullIds(token, ids.orderedFullIds.subList(0, limit));
+        return new LikedResult(tracks, ids.likedIds);
     }
 
     public static boolean setTrackLiked(String token, String uid, String trackId, boolean like) {

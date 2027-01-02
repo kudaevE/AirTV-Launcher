@@ -28,6 +28,10 @@ public final class SettingsOverlay {
     private SettingsOverlay() {}
 
     public static View build(Context ctx, MainActivity host) {
+        return build(ctx, host, -1, 0);
+    }
+
+    private static View build(Context ctx, MainActivity host, int restoreFocusIdx, int restoreScrollY) {
         Prefs prefs = host.getPrefs();
 
         FrameLayout backdrop = new FrameLayout(ctx);
@@ -36,7 +40,7 @@ public final class SettingsOverlay {
         backdrop.setOnClickListener(v -> host.dismissOverlay());
 
         LinearLayout panel = new LinearLayout(ctx);
-        panel.setTag("slide_right");
+        if (restoreFocusIdx < 0) panel.setTag("slide_right");
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Ui.createPanelBackground(ctx, 20));
         panel.setPadding(Ui.dp(ctx, 18), Ui.dp(ctx, 20), Ui.dp(ctx, 18), Ui.dp(ctx, 18));
@@ -72,173 +76,180 @@ public final class SettingsOverlay {
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View first = addValueRow(ctx, list, false,
+        List<View> focusRows = new ArrayList<>();
+
+        focusRows.add(addValueRow(ctx, list, false,
                 I18n.t("Телефон: APK, Музыка, обои (QR)", "Phone: APK, Music, setup (QR)"),
-                "Wi-Fi ›", () -> host.showOverlay(WebConfigOverlay.build(ctx, host), null));
+                "Wi-Fi ›", () -> host.showOverlay(WebConfigOverlay.build(ctx, host), null)));
 
         addSectionTitle(ctx, list, I18n.t("Экран и фон", "Display & backdrop"));
 
-        addValueRow(ctx, list, false,
+        focusRows.add(addValueRow(ctx, list, false,
                 I18n.t("Темы оформления", "Themes & atmosphere"),
                 Prefs.themeName(prefs.getThemeId()) + " ›", () ->
-                        host.showOverlay(ThemeOverlay.build(ctx, host), null));
+                        host.showOverlay(ThemeOverlay.build(ctx, host), null)));
 
         boolean hasWall = !prefs.getWallpaperPath().isEmpty();
-        addValueRow(ctx, list, true,
+        focusRows.add(addValueRow(ctx, list, true,
                 I18n.t("Свои обои", "Custom wallpaper"),
                 (hasWall ? I18n.t("Установлены", "Active") : I18n.t("Нет", "None")) + " ›", () ->
-                        host.showOverlay(buildWallpaperOverlay(ctx, host), null));
+                        host.showOverlay(buildWallpaperOverlay(ctx, host), null)));
 
-        addValueRow(ctx, list, true,
+        final int accentIdx = focusRows.size();
+        focusRows.add(addValueRow(ctx, list, true,
                 I18n.t("Акцентный цвет", "Accent color"),
                 Prefs.accentName(prefs.getAccentId()), () -> {
                     prefs.setAccentId((prefs.getAccentId() + 1) % Prefs.ACCENT_COUNT);
                     Ui.applyAccent(prefs);
+                    Ui.playConfirm(panel, prefs);
                     host.rebuildTopModules();
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                    host.showOverlay(build(ctx, host, accentIdx, scroll.getScrollY()), null);
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Подсветка в цвет карточки", "Reactive focus aura"),
-                prefs.isReactiveGlow(), () -> {
-                    boolean next = !prefs.isReactiveGlow();
+                prefs.isReactiveGlow(), next -> {
                     prefs.setReactiveGlow(next);
                     Ui.playToggle(panel, prefs, next);
                     host.applyThemeBackground();
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Блик и ореол карточек (Apple TV)", "Card glass sheen & aura"),
-                prefs.isCardSheen(), () -> {
-                    boolean next = !prefs.isCardSheen();
+                prefs.isCardSheen(), next -> {
                     prefs.setCardSheen(next);
                     Ui.playToggle(panel, prefs, next);
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Единый тёмный стиль карточек", "Unified dark studio cards"),
-                prefs.isDarkCards(), () -> {
-                    prefs.setDarkCards(!prefs.isDarkCards());
+                prefs.isDarkCards(), next -> {
+                    prefs.setDarkCards(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.getAppRepository().trimMemory();
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Не дублировать избранное", "Hide pinned in other apps"),
-                prefs.isHidePinnedFromAll(), () -> {
-                    prefs.setHidePinnedFromAll(!prefs.isHidePinnedFromAll());
+                prefs.isHidePinnedFromAll(), next -> {
+                    prefs.setHidePinnedFromAll(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Скрыть подписи карточек", "Hide card labels (posters)"),
-                prefs.isHideCardLabels(), () -> {
-                    prefs.setHideCardLabels(!prefs.isHideCardLabels());
+                prefs.isHideCardLabels(), next -> {
+                    prefs.setHideCardLabels(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        int curCols = prefs.getColumns();
-        addValueRow(ctx, list, true,
+        focusRows.add(addLiveValueRow(ctx, list, true,
                 I18n.t("Колонок в сетке", "Grid columns"),
-                curCols == 3 ? I18n.t("3 (Крупный)", "3 (Large)") : String.valueOf(curCols), () -> {
-                    int next = curCols >= 6 ? 3 : curCols + 1;
-                    prefs.setColumns(next);
+                () -> {
+                    int c = prefs.getColumns();
+                    return c == 3 ? I18n.t("3 (Крупный)", "3 (Large)") : String.valueOf(c);
+                }, () -> {
+                    int c = prefs.getColumns();
+                    prefs.setColumns(c >= 6 ? 3 : c + 1);
+                    Ui.playClick(panel, prefs);
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Минималистичный режим", "Minimal mode"),
-                prefs.isMinimalMode(), () -> {
-                    prefs.setMinimalMode(!prefs.isMinimalMode());
+                prefs.isMinimalMode(), next -> {
+                    prefs.setMinimalMode(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addValueRow(ctx, list, true,
+        focusRows.add(addLiveValueRow(ctx, list, true,
                 I18n.t("Отступы краёв (Overscan)", "Overscan margins"),
-                prefs.isOverscanSafe() ? I18n.t("Увеличенные", "Large") : I18n.t("Стандарт", "Standard"), () -> {
-                    prefs.setOverscanSafe(!prefs.isOverscanSafe());
+                () -> prefs.isOverscanSafe() ? I18n.t("Увеличенные", "Large") : I18n.t("Стандарт", "Standard"), () -> {
+                    boolean next = !prefs.isOverscanSafe();
+                    prefs.setOverscanSafe(next);
+                    Ui.playToggle(panel, prefs, next);
                     host.applyShellPadding();
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        int idleMin = prefs.getIdleMinutes();
-        addValueRow(ctx, list, true,
+        focusRows.add(addLiveValueRow(ctx, list, true,
                 I18n.t("Ночные часы (OLED)", "OLED night clock"),
-                idleMin == 0 ? I18n.t("Выкл", "Off") : idleMin + I18n.t(" мин", " min"), () -> {
+                () -> {
+                    int m = prefs.getIdleMinutes();
+                    return m == 0 ? I18n.t("Выкл", "Off") : m + I18n.t(" мин", " min");
+                }, () -> {
+                    int cur = prefs.getIdleMinutes();
                     int idx = 0;
                     for (int i = 0; i < IDLE_OPTIONS.length; i++) {
-                        if (IDLE_OPTIONS[i] == idleMin) { idx = i; break; }
+                        if (IDLE_OPTIONS[i] == cur) { idx = i; break; }
                     }
-                    prefs.setIdleMinutes(IDLE_OPTIONS[(idx + 1) % IDLE_OPTIONS.length]);
+                    int next = IDLE_OPTIONS[(idx + 1) % IDLE_OPTIONS.length];
+                    prefs.setIdleMinutes(next);
+                    Ui.playToggle(panel, prefs, next > 0);
                     host.resetIdleTimer();
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addValueRow(ctx, list, true,
+        focusRows.add(addLiveValueRow(ctx, list, true,
                 I18n.t("Звуки интерфейса (SFX)", "Interface sounds (SFX)"),
-                SoundEngine.profileName(prefs.getSfxProfile()), () -> {
+                () -> SoundEngine.profileName(prefs.getSfxProfile()), () -> {
                     int next = (prefs.getSfxProfile() + 1) % SoundEngine.PROFILE_COUNT;
                     prefs.setSfxProfile(next);
                     SoundEngine.get().ensureLoaded(ctx, next);
                     Ui.playConfirm(panel, prefs);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
-        addValueRow(ctx, list, true,
+        focusRows.add(addLiveValueRow(ctx, list, true,
                 I18n.t("Формат часов", "Clock format"),
-                prefs.isClock24h() ? "24h" : "12h", () -> {
+                () -> prefs.isClock24h() ? "24h" : "12h", () -> {
                     prefs.setClock24h(!prefs.isClock24h());
+                    Ui.playClick(panel, prefs);
                     host.updateClock();
-                    host.showOverlay(build(ctx, host), null);
-                });
+                }));
 
         addSectionTitle(ctx, list, I18n.t("Верхняя панель", "Top utility rail"));
 
-        addToggleRow(ctx, list, false, "Happ / VPN", prefs.isShowVpn(), () -> {
-            prefs.setShowVpn(!prefs.isShowVpn());
+        focusRows.add(addLiveToggleRow(ctx, list, false, "Happ / VPN", prefs.isShowVpn(), next -> {
+            prefs.setShowVpn(next);
+            Ui.playToggle(panel, prefs, next);
             host.rebuildTopModules();
-            host.showOverlay(build(ctx, host), null);
-        });
+        }));
 
-        addToggleRow(ctx, list, true, I18n.t("Музыка (Яндекс Музыка и Радио)", "Music (Yandex Music & Radio)"), prefs.isShowMusic(), () -> {
-            prefs.setShowMusic(!prefs.isShowMusic());
+        focusRows.add(addLiveToggleRow(ctx, list, true, I18n.t("Музыка (Яндекс Музыка и Радио)", "Music (Yandex Music & Radio)"),
+                prefs.isShowMusic(), next -> {
+                    prefs.setShowMusic(next);
+                    Ui.playToggle(panel, prefs, next);
+                    host.rebuildTopModules();
+                }));
+
+        focusRows.add(addLiveToggleRow(ctx, list, true, I18n.t("Погода", "Weather"), prefs.isShowWeather(), next -> {
+            prefs.setShowWeather(next);
+            Ui.playToggle(panel, prefs, next);
             host.rebuildTopModules();
-            host.showOverlay(build(ctx, host), null);
-        });
+        }));
 
-        addToggleRow(ctx, list, true, I18n.t("Погода", "Weather"), prefs.isShowWeather(), () -> {
-            prefs.setShowWeather(!prefs.isShowWeather());
+        focusRows.add(addLiveToggleRow(ctx, list, true, I18n.t("Входы HDMI", "HDMI inputs"), prefs.isShowInputs(), next -> {
+            prefs.setShowInputs(next);
+            Ui.playToggle(panel, prefs, next);
             host.rebuildTopModules();
-            host.showOverlay(build(ctx, host), null);
-        });
+        }));
 
-        addToggleRow(ctx, list, true, I18n.t("Входы HDMI", "HDMI inputs"), prefs.isShowInputs(), () -> {
-            prefs.setShowInputs(!prefs.isShowInputs());
+        focusRows.add(addLiveToggleRow(ctx, list, true, I18n.t("Память ОЗУ", "RAM monitor"), prefs.isShowRam(), next -> {
+            prefs.setShowRam(next);
+            Ui.playToggle(panel, prefs, next);
             host.rebuildTopModules();
-            host.showOverlay(build(ctx, host), null);
-        });
+        }));
 
-        addToggleRow(ctx, list, true, I18n.t("Память ОЗУ", "RAM monitor"), prefs.isShowRam(), () -> {
-            prefs.setShowRam(!prefs.isShowRam());
-            host.rebuildTopModules();
-            host.showOverlay(build(ctx, host), null);
-        });
-
-        addToggleRow(ctx, list, true, I18n.t("Подсказки пульта", "Remote hints"), prefs.isShowHints(), () -> {
-            prefs.setShowHints(!prefs.isShowHints());
+        focusRows.add(addLiveToggleRow(ctx, list, true, I18n.t("Подсказки пульта", "Remote hints"), prefs.isShowHints(), next -> {
+            prefs.setShowHints(next);
+            Ui.playToggle(panel, prefs, next);
             host.updateHintsVisibility();
-            host.showOverlay(build(ctx, host), null);
-        });
+        }));
 
         addSectionTitle(ctx, list, I18n.t("Пульт, язык и система", "Remote, language & system"));
 
@@ -257,52 +268,54 @@ public final class SettingsOverlay {
             mappedBadge = I18n.t("Не заданы", "None");
         }
         boolean keySvcWarn = !keyBindings.isEmpty() && !HappToggleService.isServiceEnabled(ctx);
-        addValueRow(ctx, list, false,
+        focusRows.add(addValueRow(ctx, list, false,
                 I18n.t("Кнопки пульта", "Remote hotkeys"),
                 (keySvcWarn ? "⚠ " : "") + mappedBadge + " ›",
-                () -> host.showOverlay(buildKeyMapperOverlay(ctx, host), null));
+                () -> host.showOverlay(buildKeyMapperOverlay(ctx, host), null)));
 
-        addToggleRow(ctx, list, true,
+        focusRows.add(addLiveToggleRow(ctx, list, true,
                 I18n.t("Цифры 1–9 (Избранное) и 0 (VPN)", "Digits 1–9 (Favorites) & 0 (VPN)"),
-                prefs.isDigitShortcuts(), () -> {
-                    prefs.setDigitShortcuts(!prefs.isDigitShortcuts());
-                    host.showOverlay(build(ctx, host), null);
-                });
+                prefs.isDigitShortcuts(), next -> {
+                    prefs.setDigitShortcuts(next);
+                    Ui.playToggle(panel, prefs, next);
+                }));
 
-        addValueRow(ctx, list, true,
+        focusRows.add(addValueRow(ctx, list, true,
                 I18n.t("Родительский замок (PIN)", "Parental PIN lock"),
                 (prefs.hasParentalPin() ? I18n.t("Вкл (4 стрелки)", "On (4 arrows)") : I18n.t("Выкл", "Off")) + " ›",
                 () -> host.showOverlay(PinLockOverlay.buildSetup(ctx, host,
-                        () -> host.showOverlay(build(ctx, host), null)), null));
+                        () -> host.showOverlay(build(ctx, host), null)), null)));
 
         String[] langLabels = {I18n.t("Авто", "Auto"), "Русский", "English"};
-        addValueRow(ctx, list, true, I18n.t("Язык / Language", "Language / Язык"),
+        final int langIdx = focusRows.size();
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Язык / Language", "Language / Язык"),
                 langLabels[prefs.getLangMode()], () -> {
                     prefs.setLangMode((prefs.getLangMode() + 1) % 3);
                     I18n.apply(prefs);
+                    Ui.playConfirm(panel, prefs);
                     host.rebuildTopModules();
                     host.updateClock();
                     host.rebuildAppSections(null);
-                    host.showOverlay(build(ctx, host), null);
-                });
+                    host.showOverlay(build(ctx, host, langIdx, scroll.getScrollY()), null);
+                }));
 
-        addValueRow(ctx, list, true, I18n.t("Настройка Happ / VPN", "Happ / VPN settings"), "›", () ->
-                host.getVpnModule().openVpnMenu(ctx, host, null));
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Настройка Happ / VPN", "Happ / VPN settings"), "›", () ->
+                host.getVpnModule().openVpnMenu(ctx, host, null)));
 
-        addValueRow(ctx, list, true, I18n.t("Город для погоды", "Weather city"), "›", () ->
-                host.getWeatherModule().openOverlay(ctx, host, null));
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Город для погоды", "Weather city"), "›", () ->
+                host.getWeatherModule().openOverlay(ctx, host, null)));
 
         Set<String> hidden = prefs.getHiddenPackages();
-        addValueRow(ctx, list, true, I18n.t("Скрытые приложения", "Hidden apps"),
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Скрытые приложения", "Hidden apps"),
                 String.valueOf(hidden.size()), () ->
-                        host.showOverlay(buildHiddenAppsOverlay(ctx, host), null));
+                        host.showOverlay(buildHiddenAppsOverlay(ctx, host), null)));
 
-        addValueRow(ctx, list, true, I18n.t("Сохранить резервную копию", "Export settings JSON"), "JSON", () -> {
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Сохранить резервную копию", "Export settings JSON"), "JSON", () -> {
             String msg = SettingsBackup.exportSettings(ctx, prefs);
             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
-        });
+        }));
 
-        addValueRow(ctx, list, true, I18n.t("Восстановить из копии", "Import settings JSON"), "JSON", () -> {
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Восстановить из копии", "Import settings JSON"), "JSON", () -> {
             if (SettingsBackup.importSettings(ctx, prefs)) {
                 I18n.apply(prefs);
                 Ui.applyAccent(prefs);
@@ -317,28 +330,41 @@ public final class SettingsOverlay {
                 Toast.makeText(ctx, I18n.t("Файл airtv-backup.json не найден", "airtv-backup.json not found"),
                         Toast.LENGTH_SHORT).show();
             }
-        });
+        }));
 
-        addValueRow(ctx, list, true, I18n.t("Проверить обновления (OTA)", "Check for updates (OTA)"),
-                "v" + SettingsBackup.CURRENT_VERSION, () -> {
+        String availTag = prefs.getAvailableUpdateTag();
+        String otaBadge = (!availTag.isEmpty() && SettingsBackup.isNewerVersion(availTag, SettingsBackup.CURRENT_VERSION))
+                ? ("● v" + availTag)
+                : ("v" + SettingsBackup.CURRENT_VERSION);
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Проверить обновления (OTA)", "Check for updates (OTA)"),
+                otaBadge, () -> {
                     Toast.makeText(ctx, I18n.t("Проверяем GitHub Releases...", "Checking GitHub Releases..."),
                             Toast.LENGTH_SHORT).show();
                     SettingsBackup.checkUpdatesDetailedAsync(info -> {
+                        if (info.ok) {
+                            prefs.setAvailableUpdateTag(info.hasUpdate ? info.latestVersion : "");
+                            host.refreshSettingsBadge();
+                        }
                         if (info.ok && info.hasUpdate) {
                             host.showOverlay(buildUpdateOverlay(ctx, host, info), null);
                         } else {
                             Toast.makeText(ctx, info.message, Toast.LENGTH_LONG).show();
                         }
                     });
-                });
+                }));
 
-        addValueRow(ctx, list, true, I18n.t("Мастер быстрой настройки", "Setup wizard"), "›", () ->
-                host.showOverlay(SetupOverlay.buildWizard(ctx, host), null));
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Мастер быстрой настройки", "Setup wizard"), "›", () ->
+                host.showOverlay(SetupOverlay.buildWizard(ctx, host), null)));
 
-        addValueRow(ctx, list, true, I18n.t("Откат и удаление AirTV", "Rollback & uninstall AirTV"), "›", () ->
-                host.showOverlay(SetupOverlay.buildRollbackOverlay(ctx, host), null));
+        focusRows.add(addValueRow(ctx, list, true, I18n.t("Откат и удаление AirTV", "Rollback & uninstall AirTV"), "›", () ->
+                host.showOverlay(SetupOverlay.buildRollbackOverlay(ctx, host), null)));
 
-        first.post(first::requestFocus);
+        final int idxToFocus = (restoreFocusIdx >= 0 && restoreFocusIdx < focusRows.size()) ? restoreFocusIdx : 0;
+        final View targetFocus = focusRows.get(idxToFocus);
+        scroll.post(() -> {
+            if (restoreScrollY > 0) scroll.scrollTo(0, restoreScrollY);
+            targetFocus.requestFocus();
+        });
         return backdrop;
     }
 
@@ -633,11 +659,11 @@ public final class SettingsOverlay {
 
         // 4. Universal Hold-Back -> Happ VPN toggle
         addSectionTitle(ctx, list, I18n.t("Дополнительно", "Extra"));
-        addToggleRow(ctx, list, false,
+        addLiveToggleRow(ctx, list, false,
                 I18n.t("Удержание «Назад» → Happ VPN", "Hold Back → Happ VPN"),
-                prefs.isHoldBackVpn(), () -> {
-                    prefs.setHoldBackVpn(!prefs.isHoldBackVpn());
-                    host.showOverlay(buildKeyMapperOverlay(ctx, host), null);
+                prefs.isHoldBackVpn(), next -> {
+                    prefs.setHoldBackVpn(next);
+                    Ui.playToggle(panel, prefs, next);
                 });
 
         if (bindings.size() >= 2) {
@@ -982,6 +1008,85 @@ public final class SettingsOverlay {
         tv.setText(text);
         tv.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 14), Ui.dp(ctx, 12), Ui.dp(ctx, 6));
         parent.addView(tv);
+    }
+
+    private interface BoolConsumer {
+        void accept(boolean value);
+    }
+
+    private interface StringSupplier {
+        String get();
+    }
+
+    private static View addLiveToggleRow(Context ctx, LinearLayout parent, boolean divider,
+                                         String title, boolean initialChecked, BoolConsumer onToggle) {
+        if (divider) Ui.addHairlineDivider(ctx, parent);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        row.setClickable(true);
+        row.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        row.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView t = new TextView(ctx);
+        t.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(t, 14f);
+        t.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        t.setDuplicateParentStateEnabled(true);
+        t.setText(title);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final boolean[] state = {initialChecked};
+        Ui.MiniSwitchView sw = new Ui.MiniSwitchView(ctx, initialChecked);
+        row.addView(sw);
+
+        row.setOnClickListener(v -> {
+            state[0] = !state[0];
+            sw.setChecked(state[0]);
+            onToggle.accept(state[0]);
+        });
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private static View addLiveValueRow(Context ctx, LinearLayout parent, boolean divider,
+                                        String title, StringSupplier valueSupplier, Runnable onCycle) {
+        if (divider) Ui.addHairlineDivider(ctx, parent);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        row.setClickable(true);
+        row.setBackground(Ui.createSheetRowBackground(ctx, 10));
+        row.setPadding(Ui.dp(ctx, 12), Ui.dp(ctx, 11), Ui.dp(ctx, 12), Ui.dp(ctx, 11));
+
+        TextView t = new TextView(ctx);
+        t.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(t, 14f);
+        t.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+        t.setDuplicateParentStateEnabled(true);
+        t.setText(title);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView valTv = new TextView(ctx);
+        valTv.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(valTv, 13f);
+        valTv.setTextColor(Ui.createInvertedSubtextColors());
+        valTv.setDuplicateParentStateEnabled(true);
+        valTv.setText(valueSupplier.get());
+        row.addView(valTv);
+
+        row.setOnClickListener(v -> {
+            onCycle.run();
+            valTv.setText(valueSupplier.get());
+        });
+        parent.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
     }
 
     private static View addToggleRow(Context ctx, LinearLayout parent, boolean divider,

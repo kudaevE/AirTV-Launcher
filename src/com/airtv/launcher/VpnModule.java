@@ -296,15 +296,15 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         if (busyToggling) {
             dotView.setBackground(Ui.createDotDrawable(Ui.COLOR_ACCENT_AMBER));
             textView.setTextColor(focused ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_PRIMARY);
-            textView.setText(name + (vpnActive ? "  выкл..." : "  вкл..."));
+            textView.setText(name + (vpnActive ? I18n.t("  выкл...", "  off...") : I18n.t("  вкл...", "  on...")));
         } else if (vpnActive) {
             dotView.setBackground(Ui.createDotDrawable(focused ? 0xFF059669 : Ui.COLOR_ACCENT_GREEN));
             textView.setTextColor(focused ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_PRIMARY);
-            textView.setText(name + "  вкл");
+            textView.setText(name + I18n.t("  вкл", "  on"));
         } else {
             dotView.setBackground(Ui.createDotDrawable(focused ? 0xFF6B7280 : Ui.COLOR_TEXT_MUTED));
             textView.setTextColor(focused ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_TEXT_SECONDARY);
-            textView.setText(name + "  выкл");
+            textView.setText(name + I18n.t("  выкл", "  off"));
         }
     }
 
@@ -338,7 +338,7 @@ public final class VpnModule implements ModuleRegistry.TopModule {
             HappToggleService.armToggle(pkg);
         }
         if (!host.getAppRepository().launchPackage(ctx, pkg)) {
-            Toast.makeText(ctx, "Не удалось открыть " + pkg, Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, I18n.t("Не удалось открыть ", "Could not open ") + pkg, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -381,8 +381,8 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         status.setTypeface(Ui.FONT_REGULAR);
         status.setTextSize(13f);
         status.setTextColor(vpnActive ? Ui.COLOR_ACCENT_GREEN : Ui.COLOR_TEXT_SECONDARY);
-        String pkgText = pkg.isEmpty() ? "Happ не найден" : name + " (" + pkg + ")";
-        status.setText((vpnActive ? "● Подключён  ·  " : "○ Отключён  ·  ") + pkgText);
+        String pkgText = pkg.isEmpty() ? I18n.t("VPN-клиент не найден", "No VPN app found") : name + " (" + pkg + ")";
+        status.setText((vpnActive ? I18n.t("● Подключён  ·  ", "● Connected  ·  ") : I18n.t("○ Отключён  ·  ", "○ Disconnected  ·  ")) + pkgText);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         stLp.topMargin = Ui.dp(ctx, 4);
@@ -392,8 +392,8 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         View firstBtn = null;
         if (!pkg.isEmpty()) {
             firstBtn = addMenuRow(ctx, panel,
-                    "Открыть " + name + " (выбор сервера)",
-                    "Открывает полный интерфейс приложения",
+                    I18n.t("Открыть ", "Open ") + name + I18n.t(" (выбор сервера)", " (server list)"),
+                    I18n.t("Открывает полный интерфейс приложения", "Opens the full VPN application UI"),
                     () -> {
                         host.dismissOverlay();
                         HappToggleService.disarm();
@@ -401,29 +401,37 @@ public final class VpnModule implements ModuleRegistry.TopModule {
                     });
         }
 
-        String oneClickTitle;
-        String oneClickSub;
-        if (headlessNative) {
-            oneClickTitle = "Тихий 1-клик (без открытия окна): " + (prefs.isVpnOneClick() ? "Вкл" : "Выкл");
-            oneClickSub = prefs.isVpnOneClick()
-                    ? "Включает и выключает Happ прямо с главного экрана"
-                    : "Нажатие на кнопку открывает окно Happ";
-        } else {
-            oneClickTitle = "Авто-переключение: " + (prefs.isVpnOneClick() && serviceOn ? "Вкл" : (serviceOn ? "Выкл" : "Нужно разрешение"));
-            oneClickSub = serviceOn
-                    ? "Переключает VPN и возвращает на главный экран"
-                    : "Открыть Специальные возможности для стороннего VPN";
-        }
+        final TextView[] oneClickTitleRef = new TextView[1];
+        final TextView[] oneClickSubRef = new TextView[1];
+        Runnable refreshOneClickText = () -> {
+            if (headlessNative) {
+                oneClickTitleRef[0].setText(I18n.t("Тихий 1-клик (без открытия окна): ", "Silent 1-click toggle: ")
+                        + (prefs.isVpnOneClick() ? I18n.t("Вкл", "On") : I18n.t("Выкл", "Off")));
+                oneClickSubRef[0].setText(prefs.isVpnOneClick()
+                        ? I18n.t("Включает и выключает Happ прямо с главного экрана", "Toggles Happ directly from Home screen")
+                        : I18n.t("Нажатие на кнопку открывает окно Happ", "Clicking opens the Happ window"));
+            } else {
+                String stLabel = prefs.isVpnOneClick() && serviceOn ? I18n.t("Вкл", "On")
+                        : (serviceOn ? I18n.t("Выкл", "Off") : I18n.t("Нужно разрешение", "Permission needed"));
+                oneClickTitleRef[0].setText(I18n.t("Авто-переключение: ", "Auto-toggle: ") + stLabel);
+                oneClickSubRef[0].setText(serviceOn
+                        ? I18n.t("Переключает VPN и возвращает на главный экран", "Toggles VPN and returns to Home screen")
+                        : I18n.t("Открыть Специальные возможности для стороннего VPN", "Enable Accessibility for third-party VPN"));
+            }
+        };
 
-        View oneClickBtn = addMenuRow(ctx, panel, oneClickTitle, oneClickSub, () -> {
+        View oneClickBtn = addMenuRowRefs(ctx, panel, "", "", oneClickTitleRef, oneClickSubRef, () -> {
             if (!headlessNative && !serviceOn) {
                 host.dismissOverlay();
                 openAccessibilitySettings(ctx);
             } else {
-                prefs.setVpnOneClick(!prefs.isVpnOneClick());
-                host.showOverlay(buildVpnOverlay(ctx, host), null);
+                boolean next = !prefs.isVpnOneClick();
+                prefs.setVpnOneClick(next);
+                Ui.playToggle(panel, prefs, next);
+                refreshOneClickText.run();
             }
         });
+        refreshOneClickText.run();
         if (firstBtn == null) firstBtn = oneClickBtn;
 
         addMenuRow(ctx, panel,
@@ -436,20 +444,20 @@ public final class VpnModule implements ModuleRegistry.TopModule {
                             Toast.makeText(ctx, I18n.t("Нет ответа от сети", "Network error"), Toast.LENGTH_SHORT).show();
                         } else {
                             WeatherService.CityResult r = list.get(0);
-                            status.setText((vpnActive ? "● Подключён  ·  " : "○ Отключён  ·  ")
+                            status.setText((vpnActive ? I18n.t("● Подключён  ·  ", "● Connected  ·  ") : I18n.t("○ Отключён  ·  ", "○ Disconnected  ·  "))
                                     + r.name + (r.subtitle.isEmpty() ? "" : ", " + r.subtitle));
                         }
                     });
                 });
 
         addMenuRow(ctx, panel,
-                "Выбрать другое VPN-приложение",
-                "Happ, v2rayNG, Amnezia, WireGuard и др.",
+                I18n.t("Выбрать другое VPN-приложение", "Choose another VPN app"),
+                I18n.t("Happ, v2rayNG, Amnezia, WireGuard и др.", "Happ, v2rayNG, Amnezia, WireGuard, etc."),
                 () -> host.showOverlay(buildVpnPicker(ctx, host), null));
 
         addMenuRow(ctx, panel,
-                "Системные настройки VPN",
-                "Экран VPN в настройках Android",
+                I18n.t("Системные настройки VPN", "System VPN settings"),
+                I18n.t("Экран VPN в настройках Android", "Android VPN settings screen"),
                 () -> {
                     host.dismissOverlay();
                     try {
@@ -457,11 +465,11 @@ public final class VpnModule implements ModuleRegistry.TopModule {
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         ctx.startActivity(i);
                     } catch (Exception e) {
-                        Toast.makeText(ctx, "Недоступно на этой прошивке", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(ctx, I18n.t("Недоступно на этой прошивке", "Unavailable on this firmware"), Toast.LENGTH_SHORT).show();
                     }
                 });
 
-        addMenuRow(ctx, panel, "Закрыть", "", host::dismissOverlay);
+        addMenuRow(ctx, panel, I18n.t("Закрыть", "Close"), "", host::dismissOverlay);
 
         firstBtn.post(firstBtn::requestFocus);
         return backdrop;
@@ -503,7 +511,7 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         title.setTypeface(Ui.FONT_MEDIUM);
         title.setTextSize(18f);
         title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
-        title.setText("Приложение для кнопки VPN");
+        title.setText(I18n.t("Приложение для кнопки VPN", "VPN button app"));
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tLp.bottomMargin = Ui.dp(ctx, 12);
@@ -515,8 +523,8 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View first = addMenuRow(ctx, list, "Автоопределение Happ",
-                "Автоматический поиск Happ", () -> {
+        View first = addMenuRow(ctx, list, I18n.t("Автоопределение VPN", "Auto-detect VPN"),
+                I18n.t("Автоматический поиск Happ или другого VPN", "Automatically detect Happ or another VPN"), () -> {
                     prefs.setVpnPackage("");
                     updateVisuals();
                     host.dismissOverlay();
@@ -549,6 +557,11 @@ public final class VpnModule implements ModuleRegistry.TopModule {
     }
 
     private View addMenuRow(Context ctx, LinearLayout parent, String title, String subtitle, Runnable action) {
+        return addMenuRowRefs(ctx, parent, title, subtitle, null, null, action);
+    }
+
+    private View addMenuRowRefs(Context ctx, LinearLayout parent, String title, String subtitle,
+                                TextView[] outTitle, TextView[] outSub, Runnable action) {
         if (parent.getChildCount() > 2) Ui.addHairlineDivider(ctx, parent);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.VERTICAL);
@@ -565,15 +578,17 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         t.setDuplicateParentStateEnabled(true);
         t.setText(title);
         row.addView(t);
+        if (outTitle != null) outTitle[0] = t;
 
-        if (subtitle != null && !subtitle.isEmpty()) {
+        if ((subtitle != null && !subtitle.isEmpty()) || outSub != null) {
             TextView s = new TextView(ctx);
             s.setTypeface(Ui.FONT_REGULAR);
             Ui.setTextSizeU(s, 12f);
             s.setTextColor(Ui.createInvertedSubtextColors());
             s.setDuplicateParentStateEnabled(true);
-            s.setText(subtitle);
+            s.setText(subtitle != null ? subtitle : "");
             row.addView(s);
+            if (outSub != null) outSub[0] = s;
         }
 
         row.setOnClickListener(v -> action.run());

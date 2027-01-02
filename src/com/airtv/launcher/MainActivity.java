@@ -58,6 +58,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     private MusicModule musicModule;
     private InputsModule inputsModule;
     private RamModule ramModule;
+    private SettingsModule settingsModule;
 
     private FrameLayout rootFrame;
     private ObsidianBackdropView backdropView;
@@ -92,6 +93,8 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     private View overlayReturnFocus;
     private boolean receiversRegistered;
     private boolean backdropPreviewActive;
+    private boolean loadedWhileLocked;
+    private int bootWatchRetries;
     private List<Prefs.KeyBinding> cachedKeyBindings = Collections.emptyList();
     private HappToggleService.KeyCaptureListener activityKeyCapture;
     private int justCapturedKey = -1;
@@ -116,6 +119,32 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         }
     };
 
+    // Bulletproof Direct Boot unlock watcher: handles the race where ACTION_USER_UNLOCKED fires
+    // during cold boot right as PackageManager transitions from 1 direct-boot app to all user apps.
+    private final Runnable bootUnlockWatchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            boolean unlocked = appRepo != null && appRepo.isUserUnlocked();
+            if (unlocked) {
+                if (loadedWhileLocked || allApps.size() <= 2) {
+                    loadedWhileLocked = false;
+                    reloadApps(null);
+                    applyThemeBackground();
+                    if (vpnModule != null) vpnModule.updateVisuals();
+                }
+                if (allApps.size() <= 2 && bootWatchRetries < 12) {
+                    bootWatchRetries++;
+                    idleHandler.postDelayed(this, 1000L);
+                }
+            } else if (bootWatchRetries < 35) {
+                loadedWhileLocked = true;
+                bootWatchRetries++;
+                idleHandler.postDelayed(this, 800L);
+            }
+        }
+    };
+
     private final BroadcastReceiver timeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -130,6 +159,17 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         @Override
         public void onReceive(Context context, Intent intent) {
             reloadApps(null);
+        }
+    };
+
+    private final BroadcastReceiver unlockReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            loadedWhileLocked = false;
+            reloadApps(null);
+            applyThemeBackground();
+            if (vpnModule != null) vpnModule.updateVisuals();
+            if (weatherModule != null) weatherModule.refresh(false);
         }
     };
 
@@ -154,6 +194,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         weatherModule = new WeatherModule(weatherService);
         inputsModule = new InputsModule();
         ramModule = new RamModule();
+        settingsModule = new SettingsModule();
         moduleRegistry.register(netModule);
         moduleRegistry.register(usbModule);
         moduleRegistry.register(musicModule);
@@ -161,7 +202,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         moduleRegistry.register(weatherModule);
         moduleRegistry.register(inputsModule);
         moduleRegistry.register(ramModule);
-        moduleRegistry.register(new SettingsModule());
+        moduleRegistry.register(settingsModule);
 
         AirTvApp app = AirTvApp.get();
         if (app != null) {
@@ -184,6 +225,25 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         } else {
             handleOverlayIntent(getIntent());
         }
+
+        // Clean up old (>1h) sideloaded/OTA APKs from cacheDir & run quiet 3-day OTA badge check
+        new Thread(() -> AirFileProvider.cleanupStaleApks(getApplicationContext(), 3600_000L), "airtv-cache-clean").start();
+        idleHandler.postDelayed(() -> SettingsBackup.checkUpdatesSilentlyIfDue(prefs, this::refreshSettingsBadge), 6000L);
+        startBootUnlockWatcherIfNeeded();
+    }
+
+    private void startBootUnlockWatcherIfNeeded() {
+        if (appRepo == null) return;
+        if (!appRepo.isUserUnlocked() || allApps.size() <= 2) {
+            loadedWhileLocked = !appRepo.isUserUnlocked();
+            bootWatchRetries = 0;
+            idleHandler.removeCallbacks(bootUnlockWatchRunnable);
+            idleHandler.postDelayed(bootUnlockWatchRunnable, 800L);
+        }
+    }
+
+    public void refreshSettingsBadge() {
+        if (settingsModule != null) settingsModule.refreshBadge();
     }
 
     private void buildRootLayout() {
@@ -627,8 +687,16 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     }
 
     public void reloadApps(String focusPkg) {
+        final boolean unlockedBefore = appRepo != null && appRepo.isUserUnlocked();
+        if (!unlockedBefore) loadedWhileLocked = true;
         appRepo.loadAppsAsync(prefs, loaded -> {
             this.allApps = loaded;
+            if (appRepo.isUserUnlocked() && loaded.size() > 2) {
+                loadedWhileLocked = false;
+                idleHandler.removeCallbacks(bootUnlockWatchRunnable);
+            } else {
+                startBootUnlockWatcherIfNeeded();
+            }
             vpnModule.updateVisuals();
             rebuildAppSections(focusPkg);
         });
@@ -760,6 +828,16 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         } else {
             favoritesTitle.setVisibility(View.GONE);
             favoritesScroll.setVisibility(View.GONE);
+        }
+
+        // Only reserve full viewport height for Screen 1 when Favorites exist;
+        // otherwise keep Screen 1 compact so All Apps sit immediately visible on screen!
+        if (pinnedApps.isEmpty()) {
+            firstScreenBlock.setMinimumHeight(0);
+        } else {
+            int top = Ui.dp(this, prefs.isOverscanSafe() ? 26 : 16);
+            int posterH = Math.max(Ui.dp(this, 420), Ui.screenHeightPx(this) - (top + Ui.dp(this, 46)));
+            firstScreenBlock.setMinimumHeight(posterH);
         }
 
         // 2. Minimal Mode toggle & Lower Grid
@@ -998,6 +1076,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         registerReceivers();
         updateClock();
         rebindMissingTileBitmaps();
+        startBootUnlockWatcherIfNeeded();
         moduleRegistry.startAll(this);
     }
 
@@ -1006,7 +1085,11 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         super.onResume();
         applyFullscreen();
         updateClock();
-        rebindMissingTileBitmaps();
+        if (loadedWhileLocked || allApps.size() <= 2) {
+            reloadApps(null);
+        } else {
+            rebindMissingTileBitmaps();
+        }
         backdropView.loadCustomWallpaper(prefs.getWallpaperPath());
         if (!idleClock.isShowing()) backdropView.startAnimation();
         resetIdleTimer();
@@ -1023,6 +1106,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     @Override
     protected void onStop() {
         idleHandler.removeCallbacks(enterIdleRunnable);
+        idleHandler.removeCallbacks(bootUnlockWatchRunnable);
         backdropView.stopAnimation();
         WebConfigOverlay.stopIfRunning();
         super.onStop();
@@ -1033,6 +1117,8 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     @Override
     protected void onDestroy() {
         idleHandler.removeCallbacks(enterIdleRunnable);
+        idleHandler.removeCallbacks(bootUnlockWatchRunnable);
+        if (idleClock != null) idleClock.hide();
         backdropView.stopAnimation();
         WebConfigOverlay.stopIfRunning();
         SoundEngine.get().release();
@@ -1052,7 +1138,11 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             rebuildAppSections(null);
         }
         mainScroll.smoothScrollTo(0, 0);
-        if (!activeTiles.isEmpty()) activeTiles.get(0).requestFocus();
+        if (loadedWhileLocked || allApps.size() <= 2) {
+            reloadApps(null);
+        } else if (!activeTiles.isEmpty()) {
+            activeTiles.get(0).requestFocus();
+        }
         handleOverlayIntent(intent);
     }
 
@@ -1255,8 +1345,15 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
         pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         pkgFilter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
         pkgFilter.addDataScheme("package");
         registerReceiverCompat(packageReceiver, pkgFilter);
+
+        IntentFilter unlockFilter = new IntentFilter();
+        unlockFilter.addAction(Intent.ACTION_USER_UNLOCKED);
+        unlockFilter.addAction(Intent.ACTION_BOOT_COMPLETED);
+        unlockFilter.addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE);
+        registerReceiverCompat(unlockReceiver, unlockFilter);
         receiversRegistered = true;
     }
 
@@ -1264,6 +1361,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         if (!receiversRegistered) return;
         try { unregisterReceiver(timeReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(packageReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {}
         receiversRegistered = false;
     }
 

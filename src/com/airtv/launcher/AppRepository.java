@@ -16,6 +16,7 @@ import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserManager;
 import android.util.LruCache;
 
 import java.text.Collator;
@@ -107,12 +108,23 @@ public final class AppRepository {
         return c != null ? c : 0xFF94A3B8;
     }
 
+    public boolean isUserUnlocked() {
+        try {
+            UserManager um = (UserManager) appContext.getSystemService(Context.USER_SERVICE);
+            return um == null || um.isUserUnlocked();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     public void loadAppsAsync(Prefs prefs, AppsCallback callback) {
         ioExecutor.execute(() -> {
+            boolean unlocked = isUserUnlocked();
             List<AppModel> loaded = queryInstalledApps(prefs);
             cachedApps = loaded;
 
-            if (!prefs.isPinnedInitialized() && !loaded.isEmpty()) {
+            // Never lock in initial defaults during Direct Boot before user storage unlocks
+            if (unlocked && !prefs.isPinnedInitialized() && loaded.size() >= 2) {
                 prefs.setPinnedPackages(pickInitialFavorites(loaded));
             }
 

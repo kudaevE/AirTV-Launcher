@@ -232,15 +232,31 @@ public final class HappToggleService extends AccessibilityService {
             boolean active = isVpnActiveNow();
             String pkg = prefs.getVpnPackage();
             if (pkg.isEmpty()) pkg = "com.happproxy";
+
+            PackageManager pm = getPackageManager();
             String uri = active ? "happ://disconnect_without_ui" : "happ://connect_without_ui";
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
-            i.setPackage(pkg);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            startActivity(i);
-            final String feedback = active
-                    ? I18n.t("Happ VPN: выключение...", "Happ VPN: disconnecting...")
-                    : I18n.t("Happ VPN: подключение...", "Happ VPN: connecting...");
-            handler.post(() -> Toast.makeText(getApplicationContext(), feedback, Toast.LENGTH_SHORT).show());
+            Intent headless = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
+            headless.setPackage(pkg);
+            headless.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+
+            if (pm.resolveActivity(headless, 0) != null) {
+                startActivity(headless);
+                final String feedback = active
+                        ? I18n.t("Happ VPN: выключение...", "Happ VPN: disconnecting...")
+                        : I18n.t("Happ VPN: подключение...", "Happ VPN: connecting...");
+                handler.post(() -> Toast.makeText(getApplicationContext(), feedback, Toast.LENGTH_SHORT).show());
+                return;
+            }
+
+            // Fallback for non-Happ VPN clients (Amnezia, WireGuard, v2rayNG, Hiddify, NekoBox, etc.)
+            if (prefs.isVpnOneClick()) {
+                armToggle(pkg);
+            }
+            launchPackageGlobal(pkg);
+            final String fb = active
+                    ? I18n.t("VPN: выключение...", "VPN: disconnecting...")
+                    : I18n.t("VPN: подключение...", "VPN: connecting...");
+            handler.post(() -> Toast.makeText(getApplicationContext(), fb, Toast.LENGTH_SHORT).show());
         } catch (Exception ignored) {}
     }
 

@@ -139,6 +139,7 @@ public final class NowPlayingOverlay {
         private TextView globalSyncValTv;
         private TextView sleepValTv;
         private TextView qualityValTv;
+        private TextView videoCoverValTv;
 
         private String lastLyricsKey = "";
         private LyricsService.LyricsData currentLyrics = LyricsService.LyricsData.NONE;
@@ -995,6 +996,15 @@ public final class NowPlayingOverlay {
                 refreshSoundValuesInPlace();
             });
 
+            videoCoverValTv = addInPlaceSoundRow(ctx, I18n.t("Видеообложки (Canvas)", "Video covers (Canvas)"), () -> {
+                boolean next = !prefs.isVideoCoversEnabled();
+                prefs.setVideoCoversEnabled(next);
+                Ui.playToggle(this, prefs, next);
+                MediaControlHub.TrackState cur = MediaControlHub.get().getState();
+                coverStage.setMedia(cur.artwork, next ? cur.videoUri : "", cur.playing);
+                refreshSoundValuesInPlace();
+            });
+
             addInPlaceSoundRow(ctx, I18n.t("Остановить плеер", "Stop playback"), () -> {
                 Ui.playBack(this, prefs);
                 AirAudioService.stopPlayback(ctx);
@@ -1022,6 +1032,11 @@ public final class NowPlayingOverlay {
                 qualityValTv.setText(prefs.isAudioHighQuality()
                         ? I18n.t("Высокое · 320 kbps", "High · 320 kbps")
                         : I18n.t("Оптимальное · 192 kbps", "Balanced · 192 kbps"));
+            }
+            if (videoCoverValTv != null) {
+                videoCoverValTv.setText(prefs.isVideoCoversEnabled()
+                        ? I18n.t("Вкл", "On")
+                        : I18n.t("Выкл (экономия ОЗУ)", "Off (low RAM)"));
             }
         }
 
@@ -1251,7 +1266,7 @@ public final class NowPlayingOverlay {
             lyricsView.setPlaying(st.playing);
 
             backdrop.setArtwork(st.artwork);
-            coverStage.setMedia(st.artwork, st.videoUri, st.playing);
+            coverStage.setMedia(st.artwork, prefs.isVideoCoversEnabled() ? st.videoUri : "", st.playing);
 
             playGlyph.setIcon(st.playing ? Ui.GlyphView.ICON_PAUSE : Ui.GlyphView.ICON_PLAY, INK_DARK);
 

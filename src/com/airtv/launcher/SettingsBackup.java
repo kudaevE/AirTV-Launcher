@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 public final class SettingsBackup {
 
     private static final String BACKUP_FILENAME = "airtv-backup.json";
-    public static final String CURRENT_VERSION = "6.0.1";
+    public static final String CURRENT_VERSION = "6.1.0";
     private static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/kudaevE/AirTV-Launcher/releases/latest";
 
@@ -131,8 +131,27 @@ public final class SettingsBackup {
         return false;
     }
 
+    private static final long SILENT_CHECK_INTERVAL_MS = 72L * 3600L * 1000L;
+
     public static void checkUpdatesAsync(UpdateCallback cb) {
         checkUpdatesDetailedAsync(info -> cb.onResult(info.message));
+    }
+
+    /**
+     * Quietly checks GitHub Releases at most once every 3 days; stores newer tag for the tiny
+     * Settings dot badge without showing any popups or blocking the UI thread.
+     */
+    public static void checkUpdatesSilentlyIfDue(Prefs prefs, Runnable onBadgeUpdated) {
+        if (prefs == null) return;
+        long now = System.currentTimeMillis();
+        if (now - prefs.getLastOtaCheckMs() < SILENT_CHECK_INTERVAL_MS) return;
+        prefs.setLastOtaCheckMs(now);
+        checkUpdatesDetailedAsync(info -> {
+            if (info.ok) {
+                prefs.setAvailableUpdateTag(info.hasUpdate ? info.latestVersion : "");
+                if (onBadgeUpdated != null) onBadgeUpdated.run();
+            }
+        });
     }
 
     public static void checkUpdatesDetailedAsync(DetailedUpdateCallback cb) {
@@ -252,7 +271,7 @@ public final class SettingsBackup {
         });
     }
 
-    private static boolean isNewerVersion(String remote, String local) {
+    public static boolean isNewerVersion(String remote, String local) {
         if (remote == null || remote.isEmpty()) return false;
         String[] rp = remote.split("\\.");
         String[] lp = local.split("\\.");

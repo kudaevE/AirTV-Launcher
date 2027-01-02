@@ -39,6 +39,29 @@ public final class AirFileProvider extends ContentProvider {
         return Uri.parse("content://" + AUTHORITY + "/" + SIDELOAD_APK_NAME);
     }
 
+    /**
+     * Deletes stale downloaded/sideloaded APK & temp files older than maxAgeMs
+     * so large (up to 250 MB) sideloaded installers never permanently clog 8 GB TV flash storage.
+     */
+    public static void cleanupStaleApks(Context ctx, long maxAgeMs) {
+        if (ctx == null) return;
+        File dir = ctx.getApplicationContext().getCacheDir();
+        if (dir == null) return;
+        long cutoff = System.currentTimeMillis() - Math.max(0L, maxAgeMs);
+        String[] names = {
+                APK_NAME, SIDELOAD_APK_NAME,
+                "airtv-update.tmp", "airtv-sideload.tmp", "airtv-wall.tmp"
+        };
+        for (String name : names) {
+            try {
+                File f = new File(dir, name);
+                if (f.exists() && f.lastModified() <= cutoff) {
+                    f.delete();
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
     private File resolveAllowedFile(Context ctx, Uri uri) {
         String seg = uri != null ? uri.getLastPathSegment() : "";
         if (APK_NAME.equals(seg)) return getUpdateApkFile(ctx);

@@ -105,8 +105,11 @@ public final class Prefs {
     private static final String KEY_WAVE_LANG = "ym_wave_lang";
     private static final String KEY_WAVE_LAST_TRACK = "ym_wave_last_track";
     private static final String KEY_AUDIO_HQ = "ym_audio_high_quality";
+    private static final String KEY_VIDEO_COVERS = "ym_video_covers";
     private static final String KEY_SHUFFLE = "ym_shuffle";
     private static final String KEY_REPEAT_MODE = "ym_repeat_mode";
+    private static final String KEY_OTA_LAST_CHECK_MS = "ota_last_check_ms";
+    private static final String KEY_OTA_AVAIL_TAG = "ota_avail_tag";
 
     public static final int REPEAT_OFF = 0;
     public static final int REPEAT_ALL = 1;
@@ -676,6 +679,15 @@ public final class Prefs {
     public boolean isAudioHighQuality() { return sp.getBoolean(KEY_AUDIO_HQ, true); }
     public void setAudioHighQuality(boolean hq) { sp.edit().putBoolean(KEY_AUDIO_HQ, hq).apply(); }
 
+    public boolean isVideoCoversEnabled() { return sp.getBoolean(KEY_VIDEO_COVERS, true); }
+    public void setVideoCoversEnabled(boolean on) { sp.edit().putBoolean(KEY_VIDEO_COVERS, on).apply(); }
+
+    public long getLastOtaCheckMs() { return sp.getLong(KEY_OTA_LAST_CHECK_MS, 0L); }
+    public void setLastOtaCheckMs(long ts) { sp.edit().putLong(KEY_OTA_LAST_CHECK_MS, ts).apply(); }
+
+    public String getAvailableUpdateTag() { return sp.getString(KEY_OTA_AVAIL_TAG, ""); }
+    public void setAvailableUpdateTag(String tag) { sp.edit().putString(KEY_OTA_AVAIL_TAG, tag != null ? tag.trim() : "").apply(); }
+
     public boolean isShuffle() { return sp.getBoolean(KEY_SHUFFLE, false); }
     public void setShuffle(boolean v) { sp.edit().putBoolean(KEY_SHUFFLE, v).apply(); }
 
@@ -770,7 +782,7 @@ public final class Prefs {
     public String exportToJson() {
         try {
             JSONObject o = new JSONObject();
-            o.put("version", 5);
+            o.put("version", 6);
             o.put(KEY_PINNED, sp.getString(KEY_PINNED, ""));
             o.put(KEY_HIDDEN, sp.getString(KEY_HIDDEN, ""));
             o.put(KEY_THEME, getThemeId());
@@ -780,6 +792,14 @@ public final class Prefs {
             o.put(KEY_SFX_PROFILE, getSfxProfile());
             o.put(KEY_EQ_PRESET, getEqPreset());
             o.put(KEY_LYRIC_GLOBAL_OFFSET, getLyricGlobalOffsetMs());
+            o.put(KEY_WAVE_MOOD, getWaveMood());
+            o.put(KEY_WAVE_DIVERSITY, getWaveDiversity());
+            o.put(KEY_WAVE_LANG, getWaveLang());
+            o.put(KEY_AUDIO_HQ, isAudioHighQuality());
+            o.put(KEY_VIDEO_COVERS, isVideoCoversEnabled());
+            o.put(KEY_SHUFFLE, isShuffle());
+            o.put(KEY_REPEAT_MODE, getRepeatMode());
+            o.put(KEY_CUSTOM_RADIO, getCustomRadioStations());
             o.put(KEY_DARK_CARDS, isDarkCards());
             o.put(KEY_HIDE_PINNED_IN_ALL, isHidePinnedFromAll());
             o.put(KEY_HIDE_CARD_LABELS, isHideCardLabels());
@@ -837,6 +857,17 @@ public final class Prefs {
             if (o.has(KEY_SFX_PROFILE)) ed.putInt(KEY_SFX_PROFILE, Math.abs(o.optInt(KEY_SFX_PROFILE, 1)) % SoundEngine.PROFILE_COUNT);
             if (o.has(KEY_EQ_PRESET)) ed.putInt(KEY_EQ_PRESET, Math.abs(o.optInt(KEY_EQ_PRESET, 0)) % EQ_COUNT);
             if (o.has(KEY_LYRIC_GLOBAL_OFFSET)) ed.putInt(KEY_LYRIC_GLOBAL_OFFSET, Math.max(-2000, Math.min(2000, o.optInt(KEY_LYRIC_GLOBAL_OFFSET, 0))));
+            if (o.has(KEY_WAVE_MOOD)) ed.putString(KEY_WAVE_MOOD, o.optString(KEY_WAVE_MOOD, "all"));
+            if (o.has(KEY_WAVE_DIVERSITY)) ed.putString(KEY_WAVE_DIVERSITY, o.optString(KEY_WAVE_DIVERSITY, "default"));
+            if (o.has(KEY_WAVE_LANG)) ed.putString(KEY_WAVE_LANG, o.optString(KEY_WAVE_LANG, "any"));
+            if (o.has(KEY_AUDIO_HQ)) ed.putBoolean(KEY_AUDIO_HQ, o.optBoolean(KEY_AUDIO_HQ, true));
+            if (o.has(KEY_VIDEO_COVERS)) ed.putBoolean(KEY_VIDEO_COVERS, o.optBoolean(KEY_VIDEO_COVERS, true));
+            if (o.has(KEY_SHUFFLE)) ed.putBoolean(KEY_SHUFFLE, o.optBoolean(KEY_SHUFFLE, false));
+            if (o.has(KEY_REPEAT_MODE)) ed.putInt(KEY_REPEAT_MODE, Math.abs(o.optInt(KEY_REPEAT_MODE, 0)) % 3);
+            if (o.has(KEY_CUSTOM_RADIO)) {
+                JSONArray rad = o.optJSONArray(KEY_CUSTOM_RADIO);
+                if (rad != null) ed.putString(KEY_CUSTOM_RADIO, rad.toString());
+            }
             if (o.has(KEY_DARK_CARDS)) ed.putBoolean(KEY_DARK_CARDS, o.optBoolean(KEY_DARK_CARDS, true));
             if (o.has(KEY_HIDE_PINNED_IN_ALL)) ed.putBoolean(KEY_HIDE_PINNED_IN_ALL, o.optBoolean(KEY_HIDE_PINNED_IN_ALL, true));
             if (o.has(KEY_HIDE_CARD_LABELS)) ed.putBoolean(KEY_HIDE_CARD_LABELS, o.optBoolean(KEY_HIDE_CARD_LABELS, false));

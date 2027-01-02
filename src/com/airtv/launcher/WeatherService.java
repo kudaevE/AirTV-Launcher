@@ -195,7 +195,8 @@ public final class WeatherService {
             List<CityResult> out = new ArrayList<>();
             try {
                 String encoded = URLEncoder.encode(query.trim(), "UTF-8");
-                String url = "https://geocoding-api.open-meteo.com/v1/search?name=" + encoded + "&count=8&language=ru&format=json";
+                String lang = I18n.isRu() ? "ru" : "en";
+                String url = "https://geocoding-api.open-meteo.com/v1/search?name=" + encoded + "&count=8&language=" + lang + "&format=json";
                 String body = httpGet(url);
                 if (body != null) {
                     JSONObject root = new JSONObject(body);
@@ -237,17 +238,17 @@ public final class WeatherService {
                 String city = o.optString("city", "");
                 String country = o.optString("country", "");
                 if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
-                    return new CityResult(city.isEmpty() ? "Мой город" : city, country, lat, lon);
+                    return new CityResult(city.isEmpty() ? I18n.t("Мой город", "My city") : city, country, lat, lon);
                 }
             }
         } catch (Exception ignored) {}
         try {
-            String body = httpGet("https://ipwho.is/?lang=ru");
+            String body = httpGet("https://ipwho.is/?lang=" + (I18n.isRu() ? "ru" : "en"));
             if (body != null) {
                 JSONObject o = new JSONObject(body);
                 if (o.optBoolean("success", false)) {
                     return new CityResult(
-                            o.optString("city", "Мой город"),
+                            o.optString("city", I18n.t("Мой город", "My city")),
                             o.optString("country", ""),
                             o.getDouble("latitude"),
                             o.getDouble("longitude"));
@@ -364,18 +365,18 @@ public final class WeatherService {
     }
 
     public static String descriptionForWmoCode(int code) {
-        if (code == 0) return "Ясно";
-        if (code == 1) return "Малооблачно";
-        if (code == 2) return "Переменная облачность";
-        if (code == 3) return "Пасмурно";
-        if (code == 45 || code == 48) return "Туман";
-        if (code >= 51 && code <= 57) return "Морось";
-        if (code >= 61 && code <= 67) return "Дождь";
-        if (code >= 71 && code <= 77) return "Снег";
-        if (code >= 80 && code <= 82) return "Ливень";
-        if (code == 85 || code == 86) return "Снегопад";
-        if (code >= 95) return "Гроза";
-        return "Облачно";
+        if (code == 0) return I18n.t("Ясно", "Clear sky");
+        if (code == 1) return I18n.t("Малооблачно", "Mostly clear");
+        if (code == 2) return I18n.t("Переменная облачность", "Partly cloudy");
+        if (code == 3) return I18n.t("Пасмурно", "Overcast");
+        if (code == 45 || code == 48) return I18n.t("Туман", "Fog");
+        if (code >= 51 && code <= 57) return I18n.t("Морось", "Drizzle");
+        if (code >= 61 && code <= 67) return I18n.t("Дождь", "Rain");
+        if (code >= 71 && code <= 77) return I18n.t("Снег", "Snow");
+        if (code >= 80 && code <= 82) return I18n.t("Ливень", "Rain showers");
+        if (code == 85 || code == 86) return I18n.t("Снегопад", "Snow showers");
+        if (code >= 95) return I18n.t("Гроза", "Thunderstorm");
+        return I18n.t("Облачно", "Cloudy");
     }
 
     public void shutdown() {

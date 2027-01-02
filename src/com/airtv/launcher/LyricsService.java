@@ -151,7 +151,7 @@ public final class LyricsService {
         void onLyricsReady(String cacheKey, LyricsData data);
     }
 
-    private static final String LRCLIB_UA = "AirTVLauncher/5.1 (https://github.com/kudaevE/AirTV-Launcher)";
+    private static final String LRCLIB_UA = "AirTVLauncher/" + SettingsBackup.CURRENT_VERSION + " (https://github.com/kudaevE/AirTV-Launcher)";
     private static final Pattern LRC_TAG = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
     private static final Pattern WORD_TAG = Pattern.compile("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>");
     private static final Pattern OFFSET_TAG = Pattern.compile("\\[offset\\s*:\\s*([+-]?\\d+)\\s*\\]", Pattern.CASE_INSENSITIVE);
@@ -237,7 +237,10 @@ public final class LyricsService {
                 }
             }
 
-            CACHE.put(key, result);
+            // Only cache positive hits so transient Wi-Fi glitches never lock a track into "no lyrics"
+            if (result.found) {
+                CACHE.put(key, result);
+            }
             final LyricsData finalRes = result;
             MAIN.post(() -> cb.onLyricsReady(key, finalRes));
         });
