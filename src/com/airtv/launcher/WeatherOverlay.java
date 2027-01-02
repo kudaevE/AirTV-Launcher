@@ -357,9 +357,10 @@ public final class WeatherOverlay {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         Ui.addHairlineDivider(ctx, list);
 
-        for (int i = 0; i < WeatherService.PRESET_CITIES.length; i++) {
+        WeatherService.CityResult[] presets = WeatherService.getPresetCities();
+        for (int i = 0; i < presets.length; i++) {
             if (i > 0) Ui.addHairlineDivider(ctx, list);
-            WeatherService.CityResult c = WeatherService.PRESET_CITIES[i];
+            WeatherService.CityResult c = presets[i];
             View row = makeSheetCityRow(ctx, c.name, c.subtitle, () -> onPicked.onCityChosen(c));
             list.addView(row, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));

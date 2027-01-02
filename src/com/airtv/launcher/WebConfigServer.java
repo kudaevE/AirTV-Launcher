@@ -176,6 +176,12 @@ public final class WebConfigServer {
                 return;
             }
 
+            // Stream custom 16:9 app poster image (up to 16 MB -> downscaled to 480x270 JPEG)
+            if ("/api/app/poster".equals(sub) && "POST".equals(method)) {
+                handleStreamAppPoster(in, contentLength, extractQueryParam(query, "pkg"), out);
+                return;
+            }
+
             if (contentLength > MAX_BODY_BYTES) {
                 sendText(out, 413, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Файл слишком большой (макс. 6 МБ)\"}");
                 return;
@@ -198,6 +204,19 @@ public final class WebConfigServer {
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
             } else if ("/api/app".equals(sub) && "POST".equals(method)) {
                 handleAppAction(new String(body, StandardCharsets.UTF_8));
+                sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/app/poster".equals(sub) && "DELETE".equals(method)) {
+                String pkg = extractQueryParam(query, "pkg");
+                if (!pkg.isEmpty()) {
+                    AppRepository.deleteCustomPoster(host, pkg);
+                    main.post(() -> {
+                        host.getAppRepository().trimMemory();
+                        host.rebuildAppSections(null);
+                    });
+                }
+                sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+            } else if ("/api/category".equals(sub) && "POST".equals(method)) {
+                handleCategoryAction(new String(body, StandardCharsets.UTF_8));
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
             } else if ("/api/city".equals(sub) && "GET".equals(method)) {
                 sendText(out, 200, "application/json; charset=utf-8", handleSearchCity(query));
@@ -225,7 +244,8 @@ public final class WebConfigServer {
                 handleRemoveRadio(new String(body, StandardCharsets.UTF_8));
                 sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
             } else if ("/api/backup".equals(sub) && "GET".equals(method)) {
-                byte[] jsonBytes = host.getPrefs().exportToJson().getBytes(StandardCharsets.UTF_8);
+                boolean full = "1".equals(extractQueryParam(query, "full"));
+                byte[] jsonBytes = host.getPrefs().exportToJson(host, full).getBytes(StandardCharsets.UTF_8);
                 String hdr = "HTTP/1.1 200 OK\r\n"
                         + "Content-Type: application/json; charset=utf-8\r\n"
                         + "Content-Disposition: attachment; filename=\"airtv-backup.json\"\r\n"
@@ -235,13 +255,14 @@ public final class WebConfigServer {
                 out.write(jsonBytes);
                 out.flush();
             } else if ("/api/backup".equals(sub) && "POST".equals(method)) {
-                boolean ok = host.getPrefs().importFromJson(new String(body, StandardCharsets.UTF_8));
+                boolean ok = host.getPrefs().importFromJson(host, new String(body, StandardCharsets.UTF_8));
                 if (ok) {
                     main.post(() -> {
                         I18n.apply(host.getPrefs());
                         Ui.applyAccent(host.getPrefs());
                         host.reloadKeyBindings();
                         host.applyShellPadding();
+                        host.applySeniorUiSizing();
                         host.applyThemeBackground();
                         host.rebuildTopModules();
                         host.reloadApps(null);
@@ -440,6 +461,10 @@ public final class WebConfigServer {
             root.put("darkCards", p.isDarkCards());
             root.put("reactiveGlow", p.isReactiveGlow());
             root.put("digitShortcuts", p.isDigitShortcuts());
+            root.put("showDigitBadges", p.isShowDigitBadges());
+            root.put("minimalMode", p.isMinimalMode());
+            root.put("seniorLargeUi", p.isSeniorLargeUi());
+            root.put("kidsMode", p.isKidsMode());
             root.put("lang", p.getLangMode());
             root.put("city", p.getWeatherCity());
             root.put("hasWallpaper", !p.getWallpaperPath().isEmpty());
@@ -501,9 +526,22 @@ public final class WebConfigServer {
                 ao.put("pinned", pinned.contains(a.packageName));
                 ao.put("pinIndex", pinned.indexOf(a.packageName));
                 ao.put("hidden", hidden.contains(a.packageName));
+                ao.put("hasPoster", AppRepository.hasCustomPoster(host, a.packageName));
                 apps.put(ao);
             }
             root.put("apps", apps);
+
+            JSONArray catsArr = new JSONArray();
+            for (Prefs.CategoryRow c : p.getCategories()) {
+                JSONObject co = new JSONObject();
+                co.put("id", c.id);
+                co.put("name", c.name);
+                JSONArray pa = new JSONArray();
+                for (String pkg : c.packages) pa.put(pkg);
+                co.put("packages", pa);
+                catsArr.put(co);
+            }
+            root.put("categories", catsArr);
             return root.toString();
         } catch (Exception e) {
             return "{}";
@@ -523,7 +561,11 @@ public final class WebConfigServer {
             if (o.has("overscan")) { p.setOverscanSafe(o.getBoolean("overscan")); rebuildGrid = true; }
             if (o.has("darkCards")) { p.setDarkCards(o.getBoolean("darkCards")); host.getAppRepository().trimMemory(); rebuildGrid = true; }
             if (o.has("reactiveGlow")) p.setReactiveGlow(o.getBoolean("reactiveGlow"));
-            if (o.has("digitShortcuts")) p.setDigitShortcuts(o.getBoolean("digitShortcuts"));
+            if (o.has("digitShortcuts")) { p.setDigitShortcuts(o.getBoolean("digitShortcuts")); rebuildGrid = true; }
+            if (o.has("showDigitBadges")) { p.setShowDigitBadges(o.getBoolean("showDigitBadges")); rebuildGrid = true; }
+            if (o.has("minimalMode")) { p.setMinimalMode(o.getBoolean("minimalMode")); rebuildGrid = true; }
+            if (o.has("seniorLargeUi")) { p.setSeniorLargeUi(o.getBoolean("seniorLargeUi")); rebuildGrid = true; }
+            if (o.has("kidsMode")) { p.setKidsMode(o.getBoolean("kidsMode")); rebuildTop = true; rebuildGrid = true; }
             if (o.has("lang")) { p.setLangMode(o.getInt("lang")); I18n.apply(p); rebuildTop = true; rebuildGrid = true; }
 
             final boolean doGrid = rebuildGrid;
@@ -531,11 +573,63 @@ public final class WebConfigServer {
             main.post(() -> {
                 Ui.applyAccent(p);
                 host.applyShellPadding();
+                host.applySeniorUiSizing();
                 host.applyThemeBackground();
                 if (doTop) host.rebuildTopModules();
                 if (doGrid) host.rebuildAppSections(null);
             });
         } catch (Exception ignored) {}
+    }
+
+    private void handleCategoryAction(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            String op = o.optString("op", "");
+            Prefs p = host.getPrefs();
+            if ("add".equals(op)) {
+                p.addCategory(o.optString("name", ""));
+            } else if ("delete".equals(op)) {
+                p.deleteCategory(o.optString("id", ""));
+            } else if ("toggle".equals(op)) {
+                p.toggleAppInCategory(o.optString("id", ""), o.optString("pkg", ""));
+            }
+            main.post(() -> host.rebuildAppSections(null));
+        } catch (Exception ignored) {}
+    }
+
+    private void handleStreamAppPoster(InputStream in, long contentLength, String pkg, OutputStream out) throws IOException {
+        if (pkg == null || pkg.isEmpty() || contentLength < 128 || contentLength > MAX_WALLPAPER_BYTES) {
+            sendText(out, 400, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Неверный постер\"}");
+            return;
+        }
+        File tmp = new File(host.getCacheDir(), "airtv-poster.tmp");
+        long written = 0L;
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[16384];
+            long rem = contentLength;
+            while (rem > 0) {
+                int r = in.read(buf, 0, (int) Math.min(buf.length, rem));
+                if (r < 0) break;
+                fos.write(buf, 0, r);
+                written += r;
+                rem -= r;
+            }
+        } catch (Exception e) {
+            if (tmp.exists()) tmp.delete();
+            sendText(out, 500, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Обрыв загрузки\"}");
+            return;
+        }
+        boolean ok = written >= contentLength && AppRepository.saveCustomPoster(host, pkg, tmp);
+        if (tmp.exists()) tmp.delete();
+        if (ok) {
+            main.post(() -> {
+                host.getAppRepository().trimMemory();
+                host.rebuildAppSections(null);
+            });
+            sendText(out, 200, "application/json; charset=utf-8", "{\"ok\":true}");
+        } else {
+            sendText(out, 400, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Не удалось сохранить постер (JPG/PNG)\"}");
+        }
     }
 
     private void handleAppAction(String body) {
@@ -833,12 +927,16 @@ public final class WebConfigServer {
                 + "<div id='wallMsg' class='msg'></div></div>"
 
                 // 4. Display & Accents
-                + "<div class='card'><h2>Экран и акцент</h2>"
+                + "<div class='card'><h2>Экран, режимы и акцент</h2>"
                 + "<div class='row'><span>Колонок в сетке</span><div id='cols' class='chips'></div></div>"
                 + "<div class='row'><span>Акцентный цвет</span><div id='accents' class='chips'></div></div>"
+                + "<div class='row'><span>Единый тёмный стиль карточек</span><button id='btnDark' class='ghost' onclick='toggle(\"darkCards\")'></button></div>"
                 + "<div class='row'><span>Скрыть подписи карточек</span><button id='btnLabels' class='ghost' onclick='toggle(\"hideLabels\")'></button></div>"
                 + "<div class='row'><span>Отступы Overscan</span><button id='btnOverscan' class='ghost' onclick='toggle(\"overscan\")'></button></div>"
+                + "<div class='row'><span>Цифры 1–9 на избранном</span><button id='btnBadges' class='ghost' onclick='toggle(\"showDigitBadges\")'></button></div>"
                 + "<div class='row'><span>Запуск цифрами 1–9</span><button id='btnDigits' class='ghost' onclick='toggle(\"digitShortcuts\")'></button></div>"
+                + "<div class='row'><span>Крупный режим (32\" / родители)</span><button id='btnSenior' class='ghost' onclick='toggle(\"seniorLargeUi\")'></button></div>"
+                + "<div class='row'><span>Детский режим</span><button id='btnKids' class='ghost' onclick='toggle(\"kidsMode\")'></button></div>"
                 + "</div>"
 
                 // 5. Weather city
@@ -847,15 +945,26 @@ public final class WebConfigServer {
                 + "<button class='btn' onclick='searchCity()'>Найти</button></div>"
                 + "<div id='cityRes' style='margin-top:8px'></div></div>"
 
-                // 6. Apps & Backup
-                + "<div class='card'><h2>Приложения (переименование и избранное)</h2><div id='apps'></div></div>"
-                + "<div class='card'><h2>Резервная копия JSON</h2><div class='flex'>"
-                + "<a class='btn' href='" + base + "/api/backup'>Скачать JSON</a>"
+                // 6. Categories & Apps (reorder, rename, custom 16:9 posters) & Full Backup
+                + "<div class='card'><h2>Строки-категории (Кино, ТВ, Игры)</h2>"
+                + "<div class='flex' style='margin-bottom:8px'><input type='text' id='catName' placeholder='Название полки (напр. Кино)' onkeydown='if(event.key===\"Enter\")addCat()'>"
+                + "<button class='btn' onclick='addCat()'>+ Полка</button></div>"
+                + "<div id='cats'></div></div>"
+
+                + "<div class='card'><h2>Приложения (порядок ▲▼, постеры 16:9, избранное)</h2>"
+                + "<input type='file' id='posterFile' accept='image/*' style='display:none' onchange='onPosterChosen()'>"
+                + "<div id='posterMsg' class='msg'></div><div id='apps'></div></div>"
+
+                + "<div class='card'><h2>Резервная копия JSON (1-в-1 клон)</h2>"
+                + "<label class='hint' style='display:flex;align-items:center;gap:8px;margin-bottom:10px'>"
+                + "<input type='checkbox' id='bakFull' checked> Включить обои, PIN и аккаунт Яндекс Музыки</label>"
+                + "<div class='flex'>"
+                + "<button class='btn' onclick='downloadBackup()'>Скачать JSON</button>"
                 + "<input type='file' id='bakFile' accept='.json' style='flex:1;font-size:12px'>"
                 + "<button class='ghost' onclick='uploadBackup()'>Восстановить</button></div><div id='bakMsg' class='msg'></div></div>"
 
                 + "<script>"
-                + "const B='" + base + "';let S={},CITIES=[],SORTED_APPS=[],wM='all',wD='default',wL='any';"
+                + "const B='" + base + "';let S={},CITIES=[],SORTED_APPS=[],POSTER_PKG='',wM='all',wD='default',wL='any';"
                 + "const MOODS=[['all','Любое'],['active','Бодрое'],['fun','Весёлое'],['calm','Спокойное'],['sad','Грустное']];"
                 + "const DIVS=[['default','Обычный'],['favorite','Любимое'],['discover','Незнакомое'],['popular','Популярное']];"
                 + "const LANGS=[['any','Любой'],['russian','Русский'],['not-russian','Иностранный'],['without-words','Без слов']];"
@@ -881,16 +990,32 @@ public final class WebConfigServer {
                 + "document.getElementById('themes').innerHTML=(S.themes||[]).map((t,i)=>`<button class='chip ${S.theme===i?'on':''}' onclick='set({theme:${i}})'>${esc(t)}</button>`).join('');"
                 + "document.getElementById('cols').innerHTML=[3,4,5,6].map(c=>`<button class='chip ${S.columns===c?'on':''}' onclick='set({columns:${c}})'>${c}</button>`).join('');"
                 + "document.getElementById('accents').innerHTML=(S.accents||[]).map((a,i)=>`<button class='chip ${S.accent===i?'on':''}' onclick='set({accent:${i}})'><span style='display:inline-block;width:8px;height:8px;border-radius:50%;background:${esc(a.hex)};margin-right:6px'></span>${esc(a.name)}</button>`).join('');"
+                + "document.getElementById('btnDark').textContent=S.darkCards?'Вкл':'Выкл';"
                 + "document.getElementById('btnLabels').textContent=S.hideLabels?'Вкл':'Выкл';"
                 + "document.getElementById('btnOverscan').textContent=S.overscan?'Увеличенные':'Стандарт';"
+                + "document.getElementById('btnBadges').textContent=S.showDigitBadges?'Вкл':'Выкл';"
                 + "document.getElementById('btnDigits').textContent=S.digitShortcuts?'Вкл':'Выкл';"
+                + "document.getElementById('btnSenior').textContent=S.seniorLargeUi?'Вкл':'Выкл';"
+                + "document.getElementById('btnKids').textContent=S.kidsMode?'Вкл':'Выкл';"
                 + "document.getElementById('curCity').textContent=S.city||'Авто';"
+                + "document.getElementById('cats').innerHTML=(S.categories||[]).length?(S.categories||[]).map((c,ci)=>`<div class='row'><span><b>${esc(c.name)}</b> <small style='color:#8c909b'>(${(c.packages||[]).length} прил.)</small></span><button class='ghost' onclick='delCatIdx(${ci})'>Удалить</button></div>`).join(''):'<div class=\"hint\">Пока нет полок — добавьте выше или через долгий OK на карточке ТВ.</div>';"
                 + "SORTED_APPS=[...(S.apps||[])].sort((a,b)=>(b.pinned-a.pinned)||(a.pinIndex-b.pinIndex));"
-                + "document.getElementById('apps').innerHTML=SORTED_APPS.map((a,i)=>`<div class='row'><div><b>${esc(a.label)}</b><div style='font-size:11px;color:#717582'>${esc(a.pkg)}</div></div><div class='flex'>"
+                + "const pinCount=SORTED_APPS.filter(a=>a.pinned).length;"
+                + "document.getElementById('apps').innerHTML=SORTED_APPS.map((a,i)=>`<div class='row'><div><b>${a.pinned&&i<9?`<span style='color:#34d399;margin-right:5px'>${i+1}</span>`:''}${esc(a.label)}</b><div style='font-size:11px;color:#717582'>${esc(a.pkg)}</div></div><div class='flex'>"
+                + "${a.pinned&&pinCount>1?`<button class='ghost' onclick='appMoveIdx(${i},-1)'>▲</button><button class='ghost' onclick='appMoveIdx(${i},1)'>▼</button>`:''}"
                 + "<button class='ghost' onclick='appOpIdx(${i},\"pin\")'>${a.pinned?'★':'☆'}</button>"
+                + "<button class='ghost' title='Постер 16:9' onclick='pickPosterIdx(${i})'>🖼</button>"
+                + "${a.hasPoster?`<button class='ghost' title='Сбросить постер' onclick='clearPosterIdx(${i})'>✕🖼</button>`:''}"
                 + "<button class='ghost' onclick='renameAppIdx(${i})'>✎</button>"
                 + "<button class='ghost' onclick='appOpIdx(${i},\"hide\",${!a.hidden})'>${a.hidden?'Показать':'Скрыть'}</button></div></div>`).join('');"
                 + "}"
+                + "async function addCat(){const inp=document.getElementById('catName');const name=inp.value.trim();if(!name)return;await fetch(B+'/api/category',{method:'POST',body:JSON.stringify({op:'add',name})});inp.value='';await load();}"
+                + "async function delCatIdx(ci){const c=(S.categories||[])[ci];if(!c)return;await fetch(B+'/api/category',{method:'POST',body:JSON.stringify({op:'delete',id:c.id})});await load();}"
+                + "async function appMoveIdx(i,delta){const a=SORTED_APPS[i];if(!a)return;await fetch(B+'/api/app',{method:'POST',body:JSON.stringify({pkg:a.pkg,op:'move',delta})});await load();}"
+                + "function pickPosterIdx(i){const a=SORTED_APPS[i];if(!a)return;POSTER_PKG=a.pkg;const inp=document.getElementById('posterFile');inp.value='';inp.click();}"
+                + "async function onPosterChosen(){const f=document.getElementById('posterFile').files[0];if(!f||!POSTER_PKG)return;const m=document.getElementById('posterMsg');m.className='msg';m.textContent='Загружаем постер 16:9...';const resp=await fetch(B+'/api/app/poster?pkg='+encodeURIComponent(POSTER_PKG),{method:'POST',body:f});let r={};try{r=await resp.json();}catch(e){}if(resp.ok&&r.ok){m.textContent='Постер обновлён на ТВ!';await load();}else{m.className='msg err';m.textContent=r.error||'Ошибка постера';}}"
+                + "async function clearPosterIdx(i){const a=SORTED_APPS[i];if(!a)return;await fetch(B+'/api/app/poster?pkg='+encodeURIComponent(a.pkg),{method:'DELETE'});document.getElementById('posterMsg').textContent='Постер сброшен';await load();}"
+                + "function downloadBackup(){const full=document.getElementById('bakFull').checked?'?full=1':'';window.location.href=B+'/api/backup'+full;}"
                 + "async function searchMusic(){const q=document.getElementById('mQuery').value.trim();if(q.length<2)return;const box=document.getElementById('mResults');box.innerHTML='<div class=\"hint\">Ищем...</div>';const list=await(await fetch(B+'/api/music/search?q='+encodeURIComponent(q))).json();if(!list.length){box.innerHTML='<div class=\"hint\">Ничего не найдено</div>';return;}box.innerHTML=list.map(t=>`<div class='row'><div><b>${esc(t.title)}</b><div style='font-size:11.5px;color:#8c909b'>${esc(t.artist)} ${esc(t.dur)}</div></div><button class='ymbtn' onclick='playSearch(${t.idx})'>▶</button></div>`).join('');}"
                 + "async function playSearch(idx){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'playSearch',idx})});document.getElementById('ymMsg').textContent='Запущено на телевизоре';setTimeout(load,900);}"
                 + "async function applyWave(){await fetch(B+'/api/music/cmd',{method:'POST',body:JSON.stringify({cmd:'waveCfg',mood:wM,div:wD,lang:wL})});document.getElementById('ymMsg').textContent='Настройки Моей волны применены!';setTimeout(load,900);}"

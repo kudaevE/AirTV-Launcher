@@ -229,7 +229,7 @@ public final class ObsidianBackdropView extends View {
 
     private void updateTicker() {
         removeCallbacks(frameTicker);
-        if (running && (style != Prefs.BACKDROP_PURE_BLACK || needsColorSettle())) {
+        if (running && style != Prefs.BACKDROP_PURE_BLACK) {
             post(frameTicker);
         }
     }
@@ -275,6 +275,11 @@ public final class ObsidianBackdropView extends View {
         curSpotX += (targetSpotX - curSpotX) * lerp;
 
         c.drawColor(Color.BLACK);
+
+        // True Pure Black OLED mode: 100% #000000 pixels, zero glow, zero GPU/CPU draw
+        if (style == Prefs.BACKDROP_PURE_BLACK) {
+            return;
+        }
 
         // Optional custom user wallpaper with nocturnal cinema readability vignette
         if (customWallpaper != null && !customWallpaper.isRecycled()) {

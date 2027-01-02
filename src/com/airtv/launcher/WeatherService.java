@@ -80,12 +80,32 @@ public final class WeatherService {
         public final String subtitle;
         public final double lat;
         public final double lon;
+        public final String ip;
 
         public CityResult(String name, String subtitle, double lat, double lon) {
+            this(name, subtitle, lat, lon, "");
+        }
+
+        public CityResult(String name, String subtitle, double lat, double lon, String ip) {
             this.name = name;
             this.subtitle = subtitle;
             this.lat = lat;
             this.lon = lon;
+            this.ip = ip != null ? ip : "";
+        }
+    }
+
+    public static final class NetworkDiagResult {
+        public final String ip;
+        public final String city;
+        public final String country;
+        public final boolean youtubeOk;
+
+        public NetworkDiagResult(String ip, String city, String country, boolean youtubeOk) {
+            this.ip = ip != null ? ip : "";
+            this.city = city != null ? city : "";
+            this.country = country != null ? country : "";
+            this.youtubeOk = youtubeOk;
         }
     }
 
@@ -95,6 +115,10 @@ public final class WeatherService {
 
     public interface CitySearchCallback {
         void onResults(List<CityResult> cities);
+    }
+
+    public interface DiagCallback {
+        void onResult(NetworkDiagResult diag);
     }
 
     // Quick offline-ready presets for instant TV setup without typing
@@ -110,6 +134,22 @@ public final class WeatherService {
             new CityResult("Минск", "Беларусь", 53.9006, 27.5590),
             new CityResult("Ташкент", "Узбекистан", 41.2995, 69.2401)
     };
+
+    public static CityResult[] getPresetCities() {
+        if (I18n.isRu()) return PRESET_CITIES;
+        return new CityResult[]{
+                new CityResult("Moscow", "Russia", 55.7558, 37.6173),
+                new CityResult("Saint Petersburg", "Russia", 59.9343, 30.3351),
+                new CityResult("Almaty", "Kazakhstan", 43.2220, 76.8512),
+                new CityResult("Minsk", "Belarus", 53.9006, 27.5590),
+                new CityResult("Tashkent", "Uzbekistan", 41.2995, 69.2401),
+                new CityResult("London", "United Kingdom", 51.5072, -0.1276),
+                new CityResult("Berlin", "Germany", 52.5200, 13.4050),
+                new CityResult("New York", "USA", 40.7128, -74.0060),
+                new CityResult("Dubai", "UAE", 25.2048, 55.2708),
+                new CityResult("Tokyo", "Japan", 35.6762, 139.6503)
+        };
+    }
 
     private final Prefs prefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -228,7 +268,74 @@ public final class WeatherService {
         });
     }
 
+    public void runNetworkDiagAsync(DiagCallback callback) {
+        executor.execute(() -> {
+            CityResult geo = detectLocationByIp();
+            String ip = geo != null ? geo.ip : "";
+            if (ip.isEmpty()) {
+                String plain = httpGet("https://api.ipify.org");
+                if (plain != null) ip = plain.trim();
+            }
+            boolean ytOk = checkUrlReachable("https://www.youtube.com/generate_204", 3000);
+            NetworkDiagResult res = new NetworkDiagResult(
+                    ip,
+                    geo != null ? geo.name : "",
+                    geo != null ? geo.subtitle : "",
+                    ytOk);
+            mainHandler.post(() -> callback.onResult(res));
+        });
+    }
+
+    private boolean checkUrlReachable(String urlStr, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestMethod("HEAD");
+            conn.setInstanceFollowRedirects(false);
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 400;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private CityResult detectLocationByIp() {
+        // Prefer ipwho.is first in Russian locale so Russian/CIS cities arrive in Cyrillic
+        if (I18n.isRu()) {
+            CityResult ru = fetchIpWhoIs("ru");
+            if (ru != null) return ru;
+        }
+        CityResult geo = fetchGeoJs();
+        if (geo != null) return geo;
+        return fetchIpWhoIs(I18n.isRu() ? "ru" : "en");
+    }
+
+    private CityResult fetchIpWhoIs(String lang) {
+        try {
+            String body = httpGet("https://ipwho.is/?lang=" + lang);
+            if (body != null) {
+                JSONObject o = new JSONObject(body);
+                if (o.optBoolean("success", false)) {
+                    String city = o.optString("city", "");
+                    String country = o.optString("country", "");
+                    String ip = o.optString("ip", "");
+                    return new CityResult(
+                            city.isEmpty() ? I18n.t("Мой город", "My city") : city,
+                            country,
+                            o.getDouble("latitude"),
+                            o.getDouble("longitude"),
+                            ip);
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private CityResult fetchGeoJs() {
         try {
             String body = httpGet("https://get.geojs.io/v1/ip/geo.json");
             if (body != null) {
@@ -237,21 +344,11 @@ public final class WeatherService {
                 double lon = Double.parseDouble(o.optString("longitude", "NaN"));
                 String city = o.optString("city", "");
                 String country = o.optString("country", "");
+                String ip = o.optString("ip", "");
                 if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
-                    return new CityResult(city.isEmpty() ? I18n.t("Мой город", "My city") : city, country, lat, lon);
-                }
-            }
-        } catch (Exception ignored) {}
-        try {
-            String body = httpGet("https://ipwho.is/?lang=" + (I18n.isRu() ? "ru" : "en"));
-            if (body != null) {
-                JSONObject o = new JSONObject(body);
-                if (o.optBoolean("success", false)) {
                     return new CityResult(
-                            o.optString("city", I18n.t("Мой город", "My city")),
-                            o.optString("country", ""),
-                            o.getDouble("latitude"),
-                            o.getDouble("longitude"));
+                            city.isEmpty() ? I18n.t("Мой город", "My city") : city,
+                            country, lat, lon, ip);
                 }
             }
         } catch (Exception ignored) {}

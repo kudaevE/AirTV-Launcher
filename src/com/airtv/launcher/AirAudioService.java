@@ -369,6 +369,29 @@ public final class AirAudioService extends Service {
         sendCmd(ctx, "list", null, null, title, startIndex);
     }
 
+    /**
+     * Inserts a track directly after the currently playing track without interrupting or wiping the queue.
+     * If nothing is currently playing, starts playing the track immediately.
+     */
+    public static void insertPlayNext(Context ctx, YandexMusicApi.TrackItem track) {
+        if (track == null) return;
+        AirAudioService s = runningInstance;
+        if (s != null && (s.mode == MODE_WAVE || s.mode == MODE_LIST)) {
+            s.main.post(() -> {
+                synchronized (s.queue) {
+                    int pos = Math.max(0, Math.min(s.queue.size(), s.queueIndex + 1));
+                    s.queue.add(pos, track);
+                }
+                s.refreshPublishedState();
+                s.toast(I18n.t("Играет следующим: ", "Playing next: ") + track.title);
+            });
+        } else {
+            List<YandexMusicApi.TrackItem> single = new ArrayList<>();
+            single.add(track);
+            playYandexTrackList(ctx, track.title, single, 0);
+        }
+    }
+
     public static void playRadioStation(Context ctx, int index) {
         sendCmd(ctx, "radio", null, null, null, index);
     }
@@ -1130,11 +1153,18 @@ public final class AirAudioService extends Service {
     private void shuffleUpcomingInternal() {
         if (mode != MODE_LIST) return;
         synchronized (queue) {
-            if (queueIndex + 2 >= queue.size()) return;
-            List<YandexMusicApi.TrackItem> tail = new ArrayList<>(queue.subList(queueIndex + 1, queue.size()));
-            Collections.shuffle(tail);
-            for (int i = 0; i < tail.size(); i++) {
-                queue.set(queueIndex + 1 + i, tail.get(i));
+            if (queueIndex + 2 < queue.size()) {
+                List<YandexMusicApi.TrackItem> tail = new ArrayList<>(queue.subList(queueIndex + 1, queue.size()));
+                Collections.shuffle(tail);
+                for (int i = 0; i < tail.size(); i++) {
+                    queue.set(queueIndex + 1 + i, tail.get(i));
+                }
+            }
+        }
+        synchronized (pendingLikedFullIds) {
+            if (pendingLikedCursor < pendingLikedFullIds.size() - 1) {
+                List<String> rem = pendingLikedFullIds.subList(pendingLikedCursor, pendingLikedFullIds.size());
+                Collections.shuffle(rem);
             }
         }
         refreshPublishedState();

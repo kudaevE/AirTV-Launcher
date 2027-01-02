@@ -91,6 +91,9 @@ public final class NowPlayingOverlay {
         private final TextView sourceLabel;
         private final TextView cornerClock;
         private final TextView[] tabBtns = new TextView[4];
+        private final TextView karaokeBtn;
+        private final LinearLayout leftCol;
+        private boolean fullscreenKaraoke;
         private int activeTab = TAB_LYRICS;
 
         private final CoverMediaStage coverStage;
@@ -228,6 +231,29 @@ public final class NowPlayingOverlay {
                 if (i > 0) tLp.leftMargin = Ui.dp(ctx, 4);
                 tabGroup.addView(tb, tLp);
             }
+
+            karaokeBtn = new TextView(ctx);
+            karaokeBtn.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(karaokeBtn, 12.5f);
+            karaokeBtn.setText("⛶");
+            karaokeBtn.setFocusable(true);
+            karaokeBtn.setFocusableInTouchMode(true);
+            karaokeBtn.setClickable(true);
+            karaokeBtn.setPadding(Ui.dp(ctx, 11), Ui.dp(ctx, 6), Ui.dp(ctx, 11), Ui.dp(ctx, 6));
+            karaokeBtn.setOnFocusChangeListener((v, f) -> {
+                if (f) Ui.playClick(v, prefs);
+                styleKaraokeBtn(f);
+            });
+            karaokeBtn.setOnClickListener(v -> {
+                Ui.playToggle(v, prefs, !fullscreenKaraoke);
+                setFullscreenKaraoke(!fullscreenKaraoke);
+            });
+            LinearLayout.LayoutParams kbLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            kbLp.leftMargin = Ui.dp(ctx, 6);
+            tabGroup.addView(karaokeBtn, kbLp);
+            styleKaraokeBtn(false);
+
             LinearLayout.LayoutParams tgLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             tgLp.rightMargin = Ui.dp(ctx, 18);
@@ -252,7 +278,7 @@ public final class NowPlayingOverlay {
             shell.addView(split, spLp);
 
             // LEFT COLUMN (42%)
-            LinearLayout leftCol = new LinearLayout(ctx);
+            leftCol = new LinearLayout(ctx);
             leftCol.setOrientation(LinearLayout.VERTICAL);
             leftCol.setGravity(Gravity.CENTER_VERTICAL);
             leftCol.setClipChildren(false);
@@ -517,6 +543,9 @@ public final class NowPlayingOverlay {
         }
 
         private void switchTab(int idx) {
+            if (idx != TAB_LYRICS && fullscreenKaraoke) {
+                setFullscreenKaraoke(false);
+            }
             activeTab = idx;
             for (int i = 0; i < 4; i++) {
                 styleTab(i, tabBtns[i].isFocused());
@@ -528,6 +557,42 @@ public final class NowPlayingOverlay {
             if (idx == TAB_QUEUE) rebuildQueuePanel(getContext());
             else if (idx == TAB_WAVE) ensureWavePanelBuilt(getContext());
             else if (idx == TAB_SOUND) ensureSoundPanelBuilt(getContext());
+        }
+
+        private void setFullscreenKaraoke(boolean enabled) {
+            fullscreenKaraoke = enabled;
+            if (enabled && activeTab != TAB_LYRICS) {
+                activeTab = TAB_LYRICS;
+                for (int i = 0; i < 4; i++) styleTab(i, tabBtns[i].isFocused());
+                lyricsView.setVisibility(View.VISIBLE);
+                queueScroll.setVisibility(View.GONE);
+                waveScroll.setVisibility(View.GONE);
+                soundScroll.setVisibility(View.GONE);
+            }
+            leftCol.setVisibility(enabled ? View.GONE : View.VISIBLE);
+            lyricsView.setKaraokeMode(enabled);
+            styleKaraokeBtn(karaokeBtn.isFocused());
+            if (!enabled) {
+                playBtn.post(playBtn::requestFocus);
+            } else {
+                karaokeBtn.post(karaokeBtn::requestFocus);
+            }
+        }
+
+        private void styleKaraokeBtn(boolean focused) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(Ui.dpf(getContext(), 8));
+            if (focused) {
+                bg.setColor(TEXT_PRI);
+                karaokeBtn.setTextColor(INK_DARK);
+            } else if (fullscreenKaraoke) {
+                bg.setColor(Ui.COLOR_YM_YELLOW);
+                karaokeBtn.setTextColor(INK_DARK);
+            } else {
+                bg.setColor(0x00000000);
+                karaokeBtn.setTextColor(TEXT_MUTED);
+            }
+            karaokeBtn.setBackground(bg);
         }
 
         private void styleTab(int idx, boolean focused) {
@@ -725,7 +790,7 @@ public final class NowPlayingOverlay {
             srcRow.addView(srcHub, shLp);
 
             if (prefs.hasYandexToken()) {
-                // 2. Manual Mood Chips (all 5 visible at once!)
+                // 2. Manual Mood Chips (draft selection — saved only on Apply or Reset!)
                 addSectionHeader(ctx, waveList, I18n.t("Настроение Моей волны", "My Wave mood"));
                 addWaveChipRow(ctx,
                         new String[]{"all", "active", "fun", "calm", "sad"},
@@ -735,7 +800,6 @@ public final class NowPlayingOverlay {
                                 I18n.t("Грустное", "Sad")
                         }, () -> selMood, v -> {
                             selMood = v;
-                            prefs.setWaveMood(v);
                             refreshWaveChipsInPlace();
                         });
 
@@ -748,7 +812,6 @@ public final class NowPlayingOverlay {
                                 I18n.t("Незнакомое", "Discovery"), I18n.t("Популярное", "Popular")
                         }, () -> selDiv, v -> {
                             selDiv = v;
-                            prefs.setWaveDiversity(v);
                             refreshWaveChipsInPlace();
                         });
 
@@ -761,7 +824,6 @@ public final class NowPlayingOverlay {
                                 I18n.t("Иностранный", "Foreign"), I18n.t("Без слов", "Instrumental")
                         }, () -> selLang, v -> {
                             selLang = v;
-                            prefs.setWaveLang(v);
                             refreshWaveChipsInPlace();
                         });
 
@@ -1184,8 +1246,30 @@ public final class NowPlayingOverlay {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 int code = event.getKeyCode();
                 // Focus safety guard: NEVER allow dead/frozen focus inside the player!
+                if (code == KeyEvent.KEYCODE_BACK && fullscreenKaraoke) {
+                    Ui.playBack(this, prefs);
+                    setFullscreenKaraoke(false);
+                    return true;
+                }
                 if (findFocus() == null && code != KeyEvent.KEYCODE_BACK) {
-                    playBtn.requestFocus();
+                    (fullscreenKaraoke ? karaokeBtn : playBtn).requestFocus();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_BUTTON_L1) {
+                    Ui.playClick(this, prefs);
+                    switchTab((activeTab + 3) % 4);
+                    tabBtns[activeTab].requestFocus();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_BUTTON_R1) {
+                    Ui.playClick(this, prefs);
+                    switchTab((activeTab + 1) % 4);
+                    tabBtns[activeTab].requestFocus();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_INFO || code == KeyEvent.KEYCODE_BUTTON_Y) {
+                    Ui.playToggle(this, prefs, !fullscreenKaraoke);
+                    setFullscreenKaraoke(!fullscreenKaraoke);
                     return true;
                 }
                 if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
@@ -1829,10 +1913,24 @@ public final class NowPlayingOverlay {
         private long syncHudUntilMs = 0L;
         private boolean playing;
         private boolean loading;
+        private boolean karaokeMode;
         private String ambientSubtitle = "";
         private long lastAmbMin = -1L;
         private String cachedAmbTime = "";
         private String cachedAmbDate = "";
+
+        void setKaraokeMode(boolean enabled) {
+            if (this.karaokeMode == enabled) return;
+            this.karaokeMode = enabled;
+            float activeSz = Ui.dpf(getContext(), enabled ? 31f : 23f);
+            float dimSz = Ui.dpf(getContext(), enabled ? 23.5f : 19.5f);
+            activePaint.setTextSize(activeSz);
+            activeBasePaint.setTextSize(activeSz);
+            dimPaint.setTextSize(dimSz);
+            lastLayoutW = -1;
+            rebuildLayouts(getWidth());
+            invalidate();
+        }
 
         SyncedLyricsView(Context ctx, Prefs prefs) {
             super(ctx);
@@ -1993,21 +2091,22 @@ public final class NowPlayingOverlay {
             dimLayouts.clear();
             lineTops.clear();
 
-            int availW = Math.max(80, w - Ui.dp(getContext(), 16));
-            float gap = Ui.dpf(getContext(), 20);
+            int availW = Math.max(80, w - Ui.dp(getContext(), karaokeMode ? 48 : 16));
+            Layout.Alignment align = karaokeMode ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL;
+            float gap = Ui.dpf(getContext(), karaokeMode ? 28 : 20);
             float y = 0f;
             for (LyricsService.LyricLine ln : data.lines) {
                 StaticLayout al = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), activePaint, availW)
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
+                        .setAlignment(align)
+                        .setLineSpacing(Ui.dpf(getContext(), karaokeMode ? 6 : 4), 1f)
                         .build();
                 StaticLayout abl = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), activeBasePaint, availW)
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
+                        .setAlignment(align)
+                        .setLineSpacing(Ui.dpf(getContext(), karaokeMode ? 6 : 4), 1f)
                         .build();
                 StaticLayout dl = StaticLayout.Builder.obtain(ln.text, 0, ln.text.length(), dimPaint, availW)
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(Ui.dpf(getContext(), 4), 1f)
+                        .setAlignment(align)
+                        .setLineSpacing(Ui.dpf(getContext(), karaokeMode ? 6 : 4), 1f)
                         .build();
                 lineTops.add(y);
                 activeLayouts.add(al);
@@ -2077,7 +2176,7 @@ public final class NowPlayingOverlay {
                 scrollY = targetScrollY;
             }
 
-            float padLeft = Ui.dpf(getContext(), 4);
+            float padLeft = karaokeMode ? Ui.dpf(getContext(), 24) : Ui.dpf(getContext(), 4);
             float feather = Ui.dpf(getContext(), 22);
             boolean inGap = data.synced && playing && data.isInstrumentalGap(trueActiveIdx, effectivePosMs, trackDurationMs);
 
@@ -2112,19 +2211,20 @@ public final class NowPlayingOverlay {
 
                     for (int r = 0; r < subCount; r++) {
                         float subW = Math.max(1f, layout.getLineWidth(r));
+                        float lineL = layout.getLineLeft(r);
                         float subLit = Math.max(0f, Math.min(subW + feather, litBudget - accW));
                         if (subLit > 0.5f) {
                             int topY = layout.getLineTop(r);
                             int botY = layout.getLineBottom(r);
                             c.save();
-                            c.clipRect(0, topY, Math.min(w, subW + feather), botY);
+                            c.clipRect(lineL, topY, Math.min(w, lineL + subW + feather), botY);
                             activePaint.setColor(0xFFFFFFFF);
                             if (subLit >= subW + feather * 0.5f) {
                                 activePaint.setShader(null);
                                 activePaint.setAlpha(litAlpha);
                             } else {
-                                float gStart = Math.max(0f, subLit - feather);
-                                float gEnd = Math.max(gStart + 1f, subLit + feather * 0.5f);
+                                float gStart = Math.max(lineL, lineL + subLit - feather);
+                                float gEnd = Math.max(gStart + 1f, lineL + subLit + feather * 0.5f);
                                 if (cachedGrad == null || Math.abs(gStart - cachedGradStart) >= 2f || litAlpha != cachedGradAlpha) {
                                     cachedGradStart = gStart;
                                     cachedGradAlpha = litAlpha;

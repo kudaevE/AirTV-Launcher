@@ -69,7 +69,14 @@ public final class LocalAdb {
             "com.xiaomi.tv.launcher",
             "com.tcl.cyberui",
             "com.sony.dtv.homelauncher",
-            "com.droidlogic.mboxlauncher"
+            "com.hisense.tv.launcher",
+            "com.droidlogic.mboxlauncher",
+            "com.amlogic.launcher",
+            "ru.sberdevices.starlauncher",
+            "com.yandex.tv.home",
+            "org.droidtv.nettvmarket",
+            "com.tanix.launcher",
+            "com.ugoos.launcher"
     );
 
     public static final class Result {
@@ -145,18 +152,42 @@ public final class LocalAdb {
     }
 
     /**
+     * Resolves the exact current default HOME ComponentName (e.g. com.google.android.apps.tv.launcherx/.home.HomeActivity)
+     * so rollback restores Google TV / Xiaomi / Sber / Yandex TV accurately without guessing .MainActivity.
+     */
+    public static String resolveCurrentHomeComponent(Context ctx) {
+        try {
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo ri = ctx.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri != null && ri.activityInfo != null
+                    && !ctx.getPackageName().equals(ri.activityInfo.packageName)
+                    && !ri.activityInfo.packageName.contains("FallbackHome")) {
+                return ri.activityInfo.packageName + "/" + ri.activityInfo.name;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    /**
      * Sets AirTV Launcher as default Home and safely disables stock launchers,
-     * saving every disabled package in Prefs for guaranteed 1-click rollback.
+     * saving exact previous HOME ComponentName and disabled packages for guaranteed 1-click rollback.
      */
     public static void activateAirTvAsHomeAsync(Context ctx, Prefs prefs, Callback cb) {
         final Context appCtx = ctx.getApplicationContext();
         EXEC.execute(() -> {
+            String prevComponent = resolveCurrentHomeComponent(appCtx);
+            if (!prevComponent.isEmpty()) {
+                prefs.setStockHomeComponent(prevComponent);
+            }
             List<String> stock = findStockLaunchers(appCtx);
             StringBuilder script = new StringBuilder();
             script.append("cmd package set-home-activity ")
                     .append(appCtx.getPackageName()).append("/.MainActivity; ")
                     .append("appops set ").append(appCtx.getPackageName())
-                    .append(" REQUEST_INSTALL_PACKAGES allow; ");
+                    .append(" REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true; ")
+                    .append("appops set ").append(appCtx.getPackageName())
+                    .append(" ACCESS_RESTRICTED_SETTINGS allow 2>/dev/null || true; ");
 
             List<String> toDisable = new ArrayList<>();
             for (String pkg : stock) {
@@ -170,7 +201,8 @@ public final class LocalAdb {
                     prefs.addDisabledLaunchers(toDisable);
                 }
                 MAIN.post(() -> cb.onComplete(new Result(true,
-                        "AirTV назначен домашним экраном. Штатный лаунчер безопасно отключён.", res.output)));
+                        I18n.t("AirTV назначен домашним экраном. Штатный лаунчер безопасно отключён.",
+                                "AirTV set as default Home. Stock launcher safely disabled."), res.output)));
             } else {
                 MAIN.post(() -> cb.onComplete(res));
             }
@@ -179,13 +211,14 @@ public final class LocalAdb {
 
     /**
      * 1-click safe rollback: re-enables all saved (or known) stock launchers
-     * and restores the stock launcher as default Home BEFORE uninstalling AirTV.
+     * and restores the exact saved HOME ComponentName (or resolves the stock launcher's real HOME activity).
      */
     public static void rollbackToStockAsync(Context ctx, Prefs prefs, Callback cb) {
         final Context appCtx = ctx.getApplicationContext();
         EXEC.execute(() -> {
             Set<String> restoreSet = new LinkedHashSet<>(prefs.getDisabledLaunchers());
             restoreSet.addAll(findStockLaunchers(appCtx));
+            String savedComp = prefs.getStockHomeComponent();
 
             StringBuilder script = new StringBuilder();
             String firstStock = null;
@@ -193,16 +226,23 @@ public final class LocalAdb {
                 if (firstStock == null) firstStock = pkg;
                 script.append("pm enable ").append(pkg).append("; ");
             }
-            if (firstStock != null) {
-                script.append("cmd package set-home-activity ")
-                        .append(firstStock).append("/").append(firstStock).append(".MainActivity 2>/dev/null || true; ");
+            if (!savedComp.isEmpty()) {
+                script.append("cmd package set-home-activity \"").append(savedComp).append("\" 2>/dev/null || true; ");
+            } else if (firstStock != null) {
+                // Dynamically query the stock package's real HOME activity instead of guessing .MainActivity
+                script.append("comp=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME ")
+                        .append(firstStock).append(" 2>/dev/null | tail -n 1); ")
+                        .append("if [ -n \"$comp\" ] && echo \"$comp\" | grep -q '/'; then ")
+                        .append("cmd package set-home-activity \"$comp\" 2>/dev/null || true; ")
+                        .append("else cmd package set-home-activity ").append(firstStock).append("/").append(firstStock).append(".MainActivity 2>/dev/null || true; fi; ");
             }
 
             Result res = runShellSync(appCtx, script.toString());
             if (res.ok) {
                 prefs.clearDisabledLaunchers();
                 MAIN.post(() -> cb.onComplete(new Result(true,
-                        "Штатный лаунчер восстановлен. Сейчас откроется удаление AirTV.", res.output)));
+                        I18n.t("Штатный лаунчер восстановлен. Сейчас откроется удаление AirTV.",
+                                "Stock launcher restored. Opening AirTV uninstaller."), res.output)));
             } else {
                 MAIN.post(() -> cb.onComplete(res));
             }
@@ -279,7 +319,8 @@ public final class LocalAdb {
         int port = findOpenLocalAdbPort();
         if (port < 0) {
             return new Result(false,
-                    "Локальный ADB на ТВ не отвечает. Включите «Отладка по USB / сети» в меню «Для разработчиков» или используйте Install-AirTV.bat с ПК.",
+                    I18n.t("Локальный ADB на ТВ не отвечает. Включите «Отладку по USB / сети» в «Для разработчиков» или запустите AirTV-Manager.bat / AirTV-Manager.sh с ПК.",
+                            "Local ADB did not respond. Enable USB/Network Debugging in Developer Options or run AirTV-Manager.bat / AirTV-Manager.sh from PC."),
                     "");
         }
 

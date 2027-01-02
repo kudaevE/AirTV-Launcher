@@ -18,6 +18,7 @@ public final class WeatherModule implements ModuleRegistry.TopModule {
     private Ui.GlyphView iconView;
     private TextView textView;
     private Prefs prefs;
+    private MainActivity hostRef;
     private boolean focused;
 
     public WeatherModule(WeatherService service) {
@@ -37,6 +38,7 @@ public final class WeatherModule implements ModuleRegistry.TopModule {
     @Override
     public View createView(Context ctx, MainActivity host) {
         this.prefs = host.getPrefs();
+        this.hostRef = host;
         LinearLayout item = new LinearLayout(ctx);
         item.setOrientation(LinearLayout.HORIZONTAL);
         item.setGravity(Gravity.CENTER_VERTICAL);
@@ -58,7 +60,7 @@ public final class WeatherModule implements ModuleRegistry.TopModule {
         label.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_SECONDARY));
         label.setDuplicateParentStateEnabled(true);
         label.setSingleLine(true);
-        label.setText("Погода");
+        label.setText(I18n.t("Погода", "Weather"));
         item.addView(label);
 
         item.setOnFocusChangeListener((v, hasFocus) -> {
@@ -69,7 +71,7 @@ public final class WeatherModule implements ModuleRegistry.TopModule {
         item.setOnClickListener(v -> host.showOverlay(
                 WeatherOverlay.build(ctx, host, service, lastData, this::applyData), item));
         item.setOnLongClickListener(v -> {
-            Toast.makeText(ctx, "Обновляем погоду...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, I18n.t("Обновляем погоду...", "Refreshing weather..."), Toast.LENGTH_SHORT).show();
             refresh(true);
             return true;
         });
@@ -128,6 +130,9 @@ public final class WeatherModule implements ModuleRegistry.TopModule {
             String sign = t > 0 ? "+" : "";
             String cityShort = data.city.length() > 14 ? data.city.substring(0, 13) + "…" : data.city;
             textView.setText(sign + t + "°  " + cityShort);
+        }
+        if (hostRef != null) {
+            hostRef.updateSeniorWeatherStrip();
         }
     }
 }

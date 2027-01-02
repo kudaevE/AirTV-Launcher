@@ -36,21 +36,26 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * AirTV Launcher v3.1 — Public Release Candidate.
+ * AirTV Launcher v7.0 — Cinema-grade lightweight Android TV launcher.
  * - Bundled Manrope variable typography + DPI-independent 960x540 TV scaling
- * - Poster-balanced full-screen Hero + Favorites dock (no awkwardly cut-off bottom row)
- * - Living pitch-black kinetic silk canvas (0% CPU when paused)
- * - Quiet borderless utility rail (Offline indicator, Happ 1-click, Weather, HDMI, RAM, Settings)
- * - Live interactive ◀ ▶ card reordering + physical Happ VPN switch card
- * - Unified sheet menus with real mini toggle switches & Apple-style temperature range bars
- * - 3-step Setup Wizard + Local ADB 1-click setup & safe rollback
+ * - Poster-balanced full-screen Hero + Favorites dock (1-9 digit badges + pinned HDMI inputs)
+ * - Custom Category Shelves, Kids Mode, Per-App & VPN PIN lock, Auto-Launch on Boot
+ * - Voice & Instant App Search, Senior Large UI mode, Gamepad L1/R1/X/Y navigation
+ * - Built-in native Yandex Music player with synced karaoke lyrics & lossless EQ
+ * - 0% background CPU when idle or hidden
  */
 public final class MainActivity extends Activity implements AppTileView.TileListener {
+
+    public static final int REQ_VOICE_SEARCH = 7101;
+    public static final String HDMI_PKG_PREFIX = "airtv_hdmi:";
+
+    private static boolean autoLaunchConsumedThisProcess;
 
     private Prefs prefs;
     private AppRepository appRepo;
     private WeatherService weatherService;
     private ModuleRegistry moduleRegistry;
+    private SearchModule searchModule;
     private NetModule netModule;
     private UsbModule usbModule;
     private WeatherModule weatherModule;
@@ -66,10 +71,15 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     private FrameLayout overlayHost;
     private IdleClockOverlay idleClock;
     private LinearLayout topModulesContainer;
+    private TextView autoLaunchBanner;
+    private boolean autoLaunchActive;
+    private int autoLaunchCountdown;
+    private AppModel autoLaunchTarget;
 
     private LinearLayout firstScreenBlock;
     private TextView clockView;
     private TextView dateView;
+    private TextView seniorWeatherTv;
     private LinearLayout spotlightBlock;
     private TextView spotlightTitle;
     private TextView spotlightHint;
@@ -80,9 +90,11 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     private LinearLayout favoritesRow;
     private HorizontalScrollView favoritesScroll;
     private TextView favoritesTitle;
+    private LinearLayout categoriesContainer;
     private TextView allAppsTitle;
     private LinearLayout allAppsGrid;
     private View minimalExpandBtn;
+    private final List<View> sectionFirstTiles = new ArrayList<>();
 
     private final List<AppTileView> activeTiles = new ArrayList<>();
     private List<AppModel> allApps = new ArrayList<>();
@@ -108,8 +120,30 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         if (backHoldPending && overlayHost.getVisibility() != View.VISIBLE) {
             backHoldPending = false;
             backHoldConsumed = true;
+            if (prefs != null && prefs.isKidsMode()) return;
             Ui.playClick(rootFrame, prefs);
-            vpnModule.toggleNow(this, this);
+            runVpnActionWithPinCheck(getCurrentFocus(), () -> vpnModule.toggleNow(this, this));
+        }
+    };
+    private final Runnable autoLaunchTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!autoLaunchActive || autoLaunchTarget == null || isFinishing() || isDestroyed()) return;
+            if (autoLaunchCountdown <= 0) {
+                AppModel target = autoLaunchTarget;
+                cancelAutoLaunch(false);
+                if (overlayHost.getVisibility() != View.VISIBLE) {
+                    launchTileUnchecked(target, rootFrame);
+                }
+                return;
+            }
+            if (autoLaunchBanner != null) {
+                autoLaunchBanner.setText(I18n.t("Автозапуск ", "Auto-launching ")
+                        + autoLaunchTarget.label + I18n.t(" через ", " in ") + autoLaunchCountdown
+                        + I18n.t(" с  ·  Любая кнопка — отмена", "s  ·  Any key to cancel"));
+            }
+            autoLaunchCountdown--;
+            idleHandler.postDelayed(this, 1000L);
         }
     };
     private final Runnable enterIdleRunnable = () -> {
@@ -186,6 +220,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         weatherService = new WeatherService(prefs);
 
         moduleRegistry = new ModuleRegistry();
+        searchModule = new SearchModule();
         netModule = new NetModule();
         usbModule = new UsbModule();
         vpnModule = new VpnModule();
@@ -195,6 +230,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         inputsModule = new InputsModule();
         ramModule = new RamModule();
         settingsModule = new SettingsModule();
+        moduleRegistry.register(searchModule);
         moduleRegistry.register(netModule);
         moduleRegistry.register(usbModule);
         moduleRegistry.register(musicModule);
@@ -346,6 +382,17 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         dvLp.leftMargin = Ui.dp(this, 4);
         clockCol.addView(dateView, dvLp);
 
+        seniorWeatherTv = new TextView(this);
+        seniorWeatherTv.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(seniorWeatherTv, 21f);
+        seniorWeatherTv.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        seniorWeatherTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = Ui.dp(this, 8);
+        swLp.leftMargin = Ui.dp(this, 4);
+        clockCol.addView(seniorWeatherTv, swLp);
+
         LinearLayout heroRightCol = new LinearLayout(this);
         heroRightCol.setOrientation(LinearLayout.VERTICAL);
         heroRightCol.setGravity(Gravity.END | Gravity.BOTTOM);
@@ -416,14 +463,22 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         // Quiet centered scroll cue at bottom of Screen 1 (replaces chopped cards!)
         scrollCueView = new TextView(this);
         scrollCueView.setTypeface(Ui.FONT_REGULAR);
-        Ui.setTextSizeU(scrollCueView, 12f);
-        scrollCueView.setTextColor(0x668C909B);
+        Ui.setTextSizeU(scrollCueView, 12.2f);
+        scrollCueView.setTextColor(0x9EA1A6B2);
         scrollCueView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cueLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         cueLp.topMargin = Ui.dp(this, 6);
         cueLp.bottomMargin = Ui.dp(this, 14);
         firstScreenBlock.addView(scrollCueView, cueLp);
+
+        // --- CUSTOM CATEGORY SHELVES ---
+        categoriesContainer = new LinearLayout(this);
+        categoriesContainer.setOrientation(LinearLayout.VERTICAL);
+        categoriesContainer.setClipChildren(false);
+        categoriesContainer.setClipToPadding(false);
+        contentColumn.addView(categoriesContainer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // --- SCREEN 2: OTHER / ALL APPS LIBRARY ---
         allAppsTitle = createSectionLabel(I18n.t("Другие приложения", "Other apps"));
@@ -448,6 +503,20 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         bsLp.gravity = Gravity.BOTTOM;
         rootFrame.addView(bottomScrim, bsLp);
 
+        // Floating cancelable Auto-Launch Banner (shown for 3s on cold boot if configured)
+        autoLaunchBanner = new TextView(this);
+        autoLaunchBanner.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(autoLaunchBanner, 14f);
+        autoLaunchBanner.setTextColor(Ui.COLOR_TEXT_PRIMARY);
+        autoLaunchBanner.setBackground(Ui.createPanelBackground(this, 16));
+        autoLaunchBanner.setPadding(Ui.dp(this, 22), Ui.dp(this, 11), Ui.dp(this, 22), Ui.dp(this, 11));
+        autoLaunchBanner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams albLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        albLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        albLp.bottomMargin = Ui.dp(this, 26);
+        rootFrame.addView(autoLaunchBanner, albLp);
+
         // Layer 2: Modal Overlay Host
         overlayHost = new FrameLayout(this);
         overlayHost.setVisibility(View.GONE);
@@ -459,6 +528,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         rootFrame.addView(idleClock.getView(), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        applySeniorUiSizing();
         setContentView(rootFrame);
     }
 
@@ -532,6 +602,46 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     public void rebuildTopModules() {
         moduleRegistry.stopAll(this);
         topModulesContainer.removeAllViews();
+
+        if (prefs != null && prefs.isKidsMode()) {
+            LinearLayout exitKids = new LinearLayout(this);
+            exitKids.setOrientation(LinearLayout.HORIZONTAL);
+            exitKids.setGravity(Gravity.CENTER_VERTICAL);
+            exitKids.setFocusable(true);
+            exitKids.setFocusableInTouchMode(true);
+            exitKids.setClickable(true);
+            exitKids.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 14), Ui.dp(this, 7));
+            exitKids.setBackground(Ui.createQuietRailBackground(this));
+            exitKids.setId(View.generateViewId());
+
+            Ui.GlyphView lockIc = new Ui.GlyphView(this, Ui.GlyphView.ICON_LOCK, Ui.COLOR_ACCENT_AMBER);
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16));
+            lLp.rightMargin = Ui.dp(this, 7);
+            exitKids.addView(lockIc, lLp);
+
+            TextView tv = new TextView(this);
+            tv.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(tv, 13f);
+            tv.setTextColor(Ui.createInvertedTextColors(Ui.COLOR_TEXT_PRIMARY));
+            tv.setDuplicateParentStateEnabled(true);
+            tv.setText(I18n.t("Детский режим · Выход", "Kids Mode · Exit"));
+            exitKids.addView(tv);
+
+            exitKids.setOnFocusChangeListener((v, hasFocus) -> {
+                Ui.animateFocusScale(v, hasFocus, 1.05f);
+                lockIc.setTint(hasFocus ? Ui.COLOR_TEXT_ON_LIGHT : Ui.COLOR_ACCENT_AMBER);
+            });
+            exitKids.setOnClickListener(v -> runWithPinCheck(this, exitKids, () -> {
+                prefs.setKidsMode(false);
+                rebuildTopModules();
+                rebuildAppSections(null);
+                Toast.makeText(this, I18n.t("Детский режим выключен", "Kids Mode off"), Toast.LENGTH_SHORT).show();
+            }));
+            topModulesContainer.addView(exitKids);
+            syncTopRailFocusLinks();
+            return;
+        }
+
         int gap = Ui.dp(this, 6);
         for (ModuleRegistry.TopModule module : moduleRegistry.getModules()) {
             if (!module.isEnabled(prefs)) continue;
@@ -686,6 +796,77 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         }
     }
 
+    public void runVpnActionWithPinCheck(View returnFocus, Runnable action) {
+        if (prefs != null && prefs.isPinLockVpn() && prefs.hasParentalPin()) {
+            showOverlay(PinLockOverlay.buildVerify(this, this, action), returnFocus);
+        } else if (action != null) {
+            action.run();
+        }
+    }
+
+    public void applySeniorUiSizing() {
+        boolean senior = prefs != null && prefs.isSeniorLargeUi();
+        if (clockView != null) Ui.setTextSizeU(clockView, senior ? 92f : 78f);
+        if (dateView != null) Ui.setTextSizeU(dateView, senior ? 19f : 15f);
+        if (spotlightTitle != null) Ui.setTextSizeU(spotlightTitle, senior ? 26f : 22f);
+        if (favoritesTitle != null) Ui.setTextSizeU(favoritesTitle, senior ? 16f : 12.5f);
+        if (allAppsTitle != null) Ui.setTextSizeU(allAppsTitle, senior ? 16f : 12.5f);
+        updateSeniorWeatherStrip();
+    }
+
+    public void updateSeniorWeatherStrip() {
+        if (seniorWeatherTv == null) return;
+        if (prefs == null || !prefs.isSeniorLargeUi()) {
+            seniorWeatherTv.setVisibility(View.GONE);
+            return;
+        }
+        WeatherService.WeatherData w = weatherService != null ? weatherService.getCached() : null;
+        if (w != null) {
+            boolean f = prefs.isWeatherFahrenheit();
+            int t = WeatherService.formatTemp(w.tempC, f);
+            String sign = t > 0 ? "+" : "";
+            String unit = WeatherService.tempUnit(f);
+            String city = w.city != null && !w.city.isEmpty() ? w.city : prefs.getWeatherCity();
+            String cond = WeatherService.descriptionForWmoCode(w.code);
+            seniorWeatherTv.setText(sign + t + unit + "  ·  " + cond + (city.isEmpty() ? "" : "  ·  " + city));
+            seniorWeatherTv.setVisibility(View.VISIBLE);
+        } else {
+            seniorWeatherTv.setVisibility(View.GONE);
+        }
+    }
+
+    private void maybeScheduleAutoLaunch() {
+        if (autoLaunchConsumedThisProcess || prefs == null || !prefs.isSetupDone() || prefs.isKidsMode()) return;
+        String pkg = prefs.getAutoLaunchPkg();
+        if (pkg == null || pkg.isEmpty()) return;
+        AppModel found = null;
+        for (AppModel a : allApps) {
+            if (pkg.equals(a.packageName)) {
+                found = a;
+                break;
+            }
+        }
+        if (found == null) return;
+        autoLaunchConsumedThisProcess = true;
+        autoLaunchTarget = found;
+        autoLaunchCountdown = 3;
+        autoLaunchActive = true;
+        if (autoLaunchBanner != null) autoLaunchBanner.setVisibility(View.VISIBLE);
+        idleHandler.removeCallbacks(autoLaunchTickRunnable);
+        idleHandler.post(autoLaunchTickRunnable);
+    }
+
+    private void cancelAutoLaunch(boolean notifyUser) {
+        if (!autoLaunchActive) return;
+        autoLaunchActive = false;
+        autoLaunchTarget = null;
+        idleHandler.removeCallbacks(autoLaunchTickRunnable);
+        if (autoLaunchBanner != null) autoLaunchBanner.setVisibility(View.GONE);
+        if (notifyUser) {
+            Toast.makeText(this, I18n.t("Автозапуск отменён", "Auto-launch canceled"), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     public void reloadApps(String focusPkg) {
         final boolean unlockedBefore = appRepo != null && appRepo.isUserUnlocked();
         if (!unlockedBefore) loadedWhileLocked = true;
@@ -699,6 +880,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             }
             vpnModule.updateVisuals();
             rebuildAppSections(focusPkg);
+            maybeScheduleAutoLaunch();
         });
     }
 
@@ -757,9 +939,11 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     public void rebuildAppSections(String focusPkg) {
         activeTiles.clear();
+        sectionFirstTiles.clear();
         favoritesRow.removeAllViews();
+        categoriesContainer.removeAllViews();
         allAppsGrid.removeAllViews();
-        favoritesTitle.setText(I18n.t("Избранное", "Favorites"));
+        applySeniorUiSizing();
 
         Set<String> hidden = prefs.getHiddenPackages();
         List<String> pinnedPkgs = prefs.getPinnedPackages();
@@ -773,10 +957,89 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             }
         }
 
+        boolean senior = prefs.isSeniorLargeUi();
+        int cols = senior ? Math.min(3, prefs.getColumns()) : prefs.getColumns();
+        int screenW = Ui.screenWidthPx(this);
+        int sideMargin = Ui.dp(this, prefs.isOverscanSafe() ? 52 : 34) * 2 + Ui.dp(this, 28);
+        int tilePad = Ui.dp(this, 12);
+        int gap = Ui.dp(this, 12);
+        int usableW = Math.max(Ui.dp(this, 480), screenW - sideMargin);
+
+        int gridCardW = (usableW - gap * (cols - 1)) / cols - tilePad;
+        int gridCardH = Math.round(gridCardW * 9f / 16f);
+
+        int favCols = senior ? 3 : Math.min(5, Math.max(3, cols));
+        int favCardW = (usableW - gap * (favCols - 1)) / favCols - tilePad;
+        int favCardH = Math.round(favCardW * 9f / 16f);
+
+        View targetFocus = null;
+        boolean doStagger = !playedInitialEntrance;
+        playedInitialEntrance = true;
+
+        // --- KIDS MODE: Simplified, safe single-shelf experience ---
+        if (prefs.isKidsMode()) {
+            Set<String> kidsPkgs = prefs.getKidsPackages();
+            List<AppModel> kidsApps = new ArrayList<>();
+            for (AppModel a : visibleAll) {
+                if (kidsPkgs.contains(a.packageName)) kidsApps.add(a);
+            }
+            if (kidsApps.isEmpty()) {
+                for (String pkg : pinnedPkgs) {
+                    AppModel m = visibleMap.get(pkg);
+                    if (m != null && !vpnModule.isVpnApp(this, m.packageName)) kidsApps.add(m);
+                }
+            }
+            if (kidsApps.isEmpty()) {
+                for (int i = 0; i < Math.min(5, visibleAll.size()); i++) {
+                    AppModel a = visibleAll.get(i);
+                    if (!vpnModule.isVpnApp(this, a.packageName)) kidsApps.add(a);
+                }
+            }
+            currentPinnedApps = kidsApps;
+            favoritesTitle.setText(I18n.t("Детский режим", "Kids Mode"));
+            favoritesTitle.setVisibility(View.VISIBLE);
+            favoritesScroll.setVisibility(View.VISIBLE);
+            for (int i = 0; i < kidsApps.size(); i++) {
+                AppModel app = kidsApps.get(i);
+                AppTileView tile = new AppTileView(this, app, prefs, favCardW, favCardH, true, this);
+                if (i < 9) tile.setDigitBadge(i + 1);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) lp.leftMargin = gap;
+                favoritesRow.addView(tile, lp);
+                activeTiles.add(tile);
+                bindTileCard(tile);
+                if (i == 0) sectionFirstTiles.add(tile);
+                if (focusPkg != null && focusPkg.equals(app.packageName) && targetFocus == null) {
+                    targetFocus = tile;
+                }
+            }
+            firstScreenBlock.setMinimumHeight(0);
+            minimalExpandBtn.setVisibility(View.GONE);
+            categoriesContainer.setVisibility(View.GONE);
+            allAppsTitle.setVisibility(View.GONE);
+            allAppsGrid.setVisibility(View.GONE);
+            scrollCueView.setVisibility(View.GONE);
+            syncTopRailFocusLinks();
+            if (targetFocus == null && !activeTiles.isEmpty()) targetFocus = activeTiles.get(0);
+            if (targetFocus != null && overlayHost.getVisibility() != View.VISIBLE) {
+                final View f = targetFocus;
+                f.post(f::requestFocus);
+            }
+            return;
+        }
+
+        favoritesTitle.setText(I18n.t("Избранное", "Favorites"));
+        categoriesContainer.setVisibility(View.VISIBLE);
+
         List<AppModel> pinnedApps = new ArrayList<>();
         for (String pkg : pinnedPkgs) {
             AppModel m = visibleMap.get(pkg);
             if (m != null) pinnedApps.add(m);
+        }
+        // Append Pinned HDMI inputs directly into Favorites dock
+        for (Prefs.PinnedHdmi h : prefs.getPinnedHdmi()) {
+            pinnedApps.add(new AppModel(HDMI_PKG_PREFIX + h.inputId, "", h.label, true));
         }
         currentPinnedApps = pinnedApps;
 
@@ -788,37 +1051,26 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             }
         }
 
-        int cols = prefs.getColumns();
-        int screenW = Ui.screenWidthPx(this);
-        int sideMargin = Ui.dp(this, prefs.isOverscanSafe() ? 52 : 34) * 2 + Ui.dp(this, 28);
-        int tilePad = Ui.dp(this, 12);
-        int gap = Ui.dp(this, 12);
-        int usableW = Math.max(Ui.dp(this, 480), screenW - sideMargin);
-
-        int gridCardW = (usableW - gap * (cols - 1)) / cols - tilePad;
-        int gridCardH = Math.round(gridCardW * 9f / 16f);
-
-        int favCols = Math.min(5, Math.max(3, cols));
-        int favCardW = (usableW - gap * (favCols - 1)) / favCols - tilePad;
-        int favCardH = Math.round(favCardW * 9f / 16f);
-
-        View targetFocus = null;
-        boolean doStagger = !playedInitialEntrance;
-        playedInitialEntrance = true;
-
-        // 1. Favorites Dock
+        // 1. Favorites Dock (with 1..9 digit shortcut badges, HDMI tiles & lock indicators)
         if (!pinnedApps.isEmpty()) {
             favoritesTitle.setVisibility(View.VISIBLE);
             favoritesScroll.setVisibility(View.VISIBLE);
             for (int i = 0; i < pinnedApps.size(); i++) {
                 AppModel app = pinnedApps.get(i);
                 AppTileView tile = new AppTileView(this, app, prefs, favCardW, favCardH, true, this);
+                if (i < 9) tile.setDigitBadge(i + 1);
+                if (app.packageName.startsWith(HDMI_PKG_PREFIX)) {
+                    tile.setHdmiCardMode(app.label);
+                } else {
+                    tile.setLockedBadge(prefs.isAppLocked(app.packageName));
+                }
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 if (i > 0) lp.leftMargin = gap;
                 favoritesRow.addView(tile, lp);
                 activeTiles.add(tile);
                 bindTileCard(tile);
+                if (i == 0) sectionFirstTiles.add(tile);
                 if (doStagger) tile.playEntrance(i * 35);
 
                 if (focusPkg != null && focusPkg.equals(app.packageName) && targetFocus == null) {
@@ -840,7 +1092,57 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             firstScreenBlock.setMinimumHeight(posterH);
         }
 
-        // 2. Minimal Mode toggle & Lower Grid
+        // 2. Custom Category Shelves (e.g. Кино, ТВ и Спорт, Игры)
+        int visibleCategoryCount = 0;
+        List<Prefs.CategoryRow> categories = prefs.getCategories();
+        for (Prefs.CategoryRow cat : categories) {
+            List<AppModel> catApps = new ArrayList<>();
+            for (String pkg : cat.packages) {
+                AppModel m = visibleMap.get(pkg);
+                if (m != null) catApps.add(m);
+            }
+            if (catApps.isEmpty()) continue;
+            visibleCategoryCount++;
+
+            TextView catTitle = createSectionLabel(cat.name + "  ·  " + catApps.size());
+            if (senior) Ui.setTextSizeU(catTitle, 16f);
+            LinearLayout.LayoutParams ctLp = (LinearLayout.LayoutParams) catTitle.getLayoutParams();
+            ctLp.topMargin = Ui.dp(this, 16);
+            categoriesContainer.addView(catTitle);
+
+            HorizontalScrollView hScroll = new HorizontalScrollView(this);
+            hScroll.setHorizontalScrollBarEnabled(false);
+            hScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            hScroll.setClipChildren(true);
+            hScroll.setClipToPadding(true);
+            LinearLayout hRow = new LinearLayout(this);
+            hRow.setOrientation(LinearLayout.HORIZONTAL);
+            hRow.setClipChildren(false);
+            hRow.setClipToPadding(false);
+            hRow.setPadding(Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+            hScroll.addView(hRow, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            categoriesContainer.addView(hScroll, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            for (int i = 0; i < catApps.size(); i++) {
+                AppModel app = catApps.get(i);
+                AppTileView tile = new AppTileView(this, app, prefs, gridCardW, gridCardH, false, this);
+                tile.setLockedBadge(prefs.isAppLocked(app.packageName));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (i > 0) lp.leftMargin = gap;
+                hRow.addView(tile, lp);
+                activeTiles.add(tile);
+                bindTileCard(tile);
+                if (i == 0) sectionFirstTiles.add(tile);
+                if (focusPkg != null && focusPkg.equals(app.packageName) && targetFocus == null) {
+                    targetFocus = tile;
+                }
+            }
+        }
+
+        // 3. Minimal Mode toggle & Lower Grid
         boolean minimal = prefs.isMinimalMode() && !pinnedApps.isEmpty();
         minimalExpandBtn.setVisibility(minimal ? View.VISIBLE : View.GONE);
         boolean showGrid = !minimal || minimalExpanded;
@@ -854,7 +1156,9 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             allAppsTitle.setText(secLabel);
 
             scrollCueView.setVisibility(pinnedApps.isEmpty() ? View.GONE : View.VISIBLE);
-            scrollCueView.setText("⌄  " + secLabel);
+            scrollCueView.setText(visibleCategoryCount > 0
+                    ? I18n.t("⌄  Разделы и приложения  ·  ", "⌄  Shelves & apps  ·  ") + gridApps.size()
+                    : I18n.t("⌄  Ещё приложения  ·  ", "⌄  More apps  ·  ") + gridApps.size());
 
             LinearLayout currentRow = null;
             for (int i = 0; i < gridApps.size(); i++) {
@@ -871,12 +1175,14 @@ public final class MainActivity extends Activity implements AppTileView.TileList
                 }
                 AppModel app = gridApps.get(i);
                 AppTileView tile = new AppTileView(this, app, prefs, gridCardW, gridCardH, false, this);
+                tile.setLockedBadge(prefs.isAppLocked(app.packageName));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 if (colIdx > 0) lp.leftMargin = gap;
                 currentRow.addView(tile, lp);
                 activeTiles.add(tile);
                 bindTileCard(tile);
+                if (i == 0) sectionFirstTiles.add(tile);
 
                 if (focusPkg != null && focusPkg.equals(app.packageName) && targetFocus == null) {
                     targetFocus = tile;
@@ -885,7 +1191,12 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         } else {
             allAppsTitle.setVisibility(View.GONE);
             allAppsGrid.setVisibility(View.GONE);
-            scrollCueView.setVisibility(View.GONE);
+            if (visibleCategoryCount > 0 && !pinnedApps.isEmpty()) {
+                scrollCueView.setVisibility(View.VISIBLE);
+                scrollCueView.setText(I18n.t("⌄  Категории приложений", "⌄  App categories"));
+            } else {
+                scrollCueView.setVisibility(View.GONE);
+            }
         }
 
         syncTopRailFocusLinks();
@@ -900,6 +1211,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     }
 
     private void bindTileCard(AppTileView tile) {
+        if (tile.isHdmiCardMode()) return;
         if (vpnModule.isVpnApp(this, tile.getApp().packageName)) {
             String vpnLbl = vpnModule.resolveVpnLabel(this, tile.getApp().packageName);
             tile.setVpnCardState(true, vpnLbl, vpnModule.isVpnActive(), vpnModule.isBusyToggling(), false);
@@ -915,7 +1227,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     private void syncVpnTiles(boolean active, boolean busy, boolean animate) {
         for (AppTileView tile : activeTiles) {
-            if (vpnModule.isVpnApp(this, tile.getApp().packageName)) {
+            if (!tile.isHdmiCardMode() && vpnModule.isVpnApp(this, tile.getApp().packageName)) {
                 String vpnLbl = vpnModule.resolveVpnLabel(this, tile.getApp().packageName);
                 tile.setVpnCardState(true, vpnLbl, active, busy, animate);
             }
@@ -924,6 +1236,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     private void rebindMissingTileBitmaps() {
         for (AppTileView tile : activeTiles) {
+            if (tile.isHdmiCardMode()) continue;
             if (vpnModule.isVpnApp(this, tile.getApp().packageName)) {
                 String vpnLbl = vpnModule.resolveVpnLabel(this, tile.getApp().packageName);
                 tile.setVpnCardState(true, vpnLbl, vpnModule.isVpnActive(), vpnModule.isBusyToggling(), false);
@@ -954,10 +1267,22 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     @Override
     public void onTileClick(AppModel app, View anchor) {
+        if (app.packageName != null && app.packageName.startsWith(HDMI_PKG_PREFIX)) {
+            inputsModule.switchToInputId(this, app.packageName.substring(HDMI_PKG_PREFIX.length()));
+            return;
+        }
+        if (prefs.isAppLocked(app.packageName) && prefs.hasParentalPin()) {
+            runWithPinCheck(this, anchor, () -> launchTileUnchecked(app, anchor));
+            return;
+        }
+        launchTileUnchecked(app, anchor);
+    }
+
+    private void launchTileUnchecked(AppModel app, View anchor) {
         if (vpnModule.isVpnApp(this, app.packageName)
                 && prefs.isVpnOneClick()
                 && vpnModule.supportsHappHeadless(this, app.packageName)) {
-            vpnModule.toggleNow(this, this);
+            runVpnActionWithPinCheck(anchor, () -> vpnModule.toggleNow(this, this));
             return;
         }
         if (!appRepo.launchApp(this, app)) {
@@ -968,6 +1293,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     @Override
     public void onTileLongClick(AppModel app, View anchor) {
+        if (prefs.isKidsMode() && !prefs.hasParentalPin()) return;
         runWithPinCheck(this, anchor, () -> showOverlay(AppActionOverlay.build(this, this, app), anchor));
     }
 
@@ -979,14 +1305,18 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         float normX = (loc[0] + anchor.getWidth() * 0.5f) / screenW;
         backdropView.setFocusedAccent(accentColor, normX);
 
-        boolean isLiveVpn = vpnModule.isVpnApp(this, app.packageName)
+        boolean isHdmi = app.packageName != null && app.packageName.startsWith(HDMI_PKG_PREFIX);
+        boolean isLiveVpn = !isHdmi && vpnModule.isVpnApp(this, app.packageName)
                 && prefs.isVpnOneClick()
                 && vpnModule.supportsHappHeadless(this, app.packageName);
         if (movingPackage != null && movingPackage.equals(app.packageName)) {
             spotlightHint.setText(I18n.t("◀ ▶ переместить  ·  OK готово", "◀ ▶ reorder  ·  OK done"));
+        } else if (isHdmi) {
+            spotlightHint.setText(I18n.t("OK переключить вход  ·  Долгий OK убрать",
+                    "OK switch input  ·  Hold OK unpin"));
         } else if (isLiveVpn) {
-            spotlightHint.setText(I18n.t("OK вкл/выкл VPN  ·  Долгий OK открыть Happ",
-                    "OK toggle VPN  ·  Hold OK open Happ"));
+            spotlightHint.setText(I18n.t("OK вкл/выкл VPN  ·  Долгий OK открыть клиент",
+                    "OK toggle VPN  ·  Hold OK open app"));
         } else {
             spotlightHint.setText(I18n.t("OK открыть  ·  Долгий OK опции",
                     "OK open  ·  Hold OK options"));
@@ -1069,6 +1399,18 @@ public final class MainActivity extends Activity implements AppTileView.TileList
     public WeatherService getWeatherService() { return weatherService; }
     public WeatherModule getWeatherModule() { return weatherModule; }
     public VpnModule getVpnModule() { return vpnModule; }
+    public SearchModule getSearchModule() { return searchModule; }
+    public InputsModule getInputsModule() { return inputsModule; }
+    public UsbModule getUsbModule() { return usbModule; }
+    public RamModule getRamModule() { return ramModule; }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE_SEARCH && searchModule != null) {
+            searchModule.handleVoiceResult(this, resultCode, data);
+        }
+    }
 
     @Override
     protected void onStart() {
@@ -1089,6 +1431,12 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             reloadApps(null);
         } else {
             rebindMissingTileBitmaps();
+            // Catch APKs installed/removed while launcher was in background (onStop unregistered receiver)
+            appRepo.reloadIfPackagesChangedAsync(prefs, updated -> {
+                this.allApps = updated;
+                vpnModule.updateVisuals();
+                rebuildAppSections(null);
+            });
         }
         backdropView.loadCustomWallpaper(prefs.getWallpaperPath());
         if (!idleClock.isShowing()) backdropView.startAnimation();
@@ -1160,6 +1508,12 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             if (event.getAction() == KeyEvent.ACTION_DOWN) wakeFromIdle();
             return true;
         }
+        if (autoLaunchActive) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                cancelAutoLaunch(true);
+            }
+            return true;
+        }
         resetIdleTimer();
 
         int code = event.getKeyCode();
@@ -1186,7 +1540,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         }
 
         // 2. Mapped remote hotkeys work directly on Home screen even without Accessibility service
-        if (overlayHost.getVisibility() != View.VISIBLE && !cachedKeyBindings.isEmpty()) {
+        if (overlayHost.getVisibility() != View.VISIBLE && !cachedKeyBindings.isEmpty() && !prefs.isKidsMode()) {
             for (int i = 0; i < cachedKeyBindings.size(); i++) {
                 Prefs.KeyBinding b = cachedKeyBindings.get(i);
                 if (b.matches(code, scan)) {
@@ -1200,10 +1554,10 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
         // 2b. Numeric remote keys 1-9 -> instant launch Favorites (#1..#9), 0 -> Happ VPN toggle
         if (overlayHost.getVisibility() != View.VISIBLE && movingPackage == null && prefs.isDigitShortcuts()) {
-            if (code == KeyEvent.KEYCODE_0) {
+            if (code == KeyEvent.KEYCODE_0 && !prefs.isKidsMode()) {
                 if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                     Ui.playClick(rootFrame, prefs);
-                    vpnModule.toggleNow(this, this);
+                    runVpnActionWithPinCheck(getCurrentFocus(), () -> vpnModule.toggleNow(this, this));
                 }
                 return true;
             }
@@ -1219,8 +1573,17 @@ public final class MainActivity extends Activity implements AppTileView.TileList
             }
         }
 
+        // 2c. Gamepad L1 / R1 quick section jump on Home screen (Top Rail <-> Favorites <-> Categories <-> All Apps)
+        if (overlayHost.getVisibility() != View.VISIBLE && movingPackage == null
+                && (code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1)) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                jumpHomeSection(code == KeyEvent.KEYCODE_BUTTON_R1 ? +1 : -1);
+            }
+            return true;
+        }
+
         // 3. Optional Hold-Back (650ms) -> silent Happ VPN toggle on Home screen (works on 100% of TV remotes)
-        if (code == KeyEvent.KEYCODE_BACK && prefs.isHoldBackVpn()
+        if (code == KeyEvent.KEYCODE_BACK && prefs.isHoldBackVpn() && !prefs.isKidsMode()
                 && overlayHost.getVisibility() != View.VISIBLE && movingPackage == null) {
             if (action == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
@@ -1268,6 +1631,50 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         return super.dispatchKeyEvent(event);
     }
 
+    private void jumpHomeSection(int delta) {
+        List<View> stops = new ArrayList<>();
+        for (int i = 0; i < topModulesContainer.getChildCount(); i++) {
+            View c = topModulesContainer.getChildAt(i);
+            if (c.getVisibility() == View.VISIBLE && c.isFocusable()) {
+                stops.add(c);
+                break;
+            }
+        }
+        stops.addAll(sectionFirstTiles);
+        if (stops.isEmpty()) return;
+
+        View cur = getCurrentFocus();
+        int curIdx = 0;
+        if (cur != null) {
+            if (isDescendantOf(cur, topModulesContainer)) {
+                curIdx = 0;
+            } else {
+                for (int i = 0; i < stops.size(); i++) {
+                    View s = stops.get(i);
+                    if (s == cur || (s.getParent() != null && cur.getParent() == s.getParent())) {
+                        curIdx = i;
+                        break;
+                    }
+                }
+            }
+        }
+        int nextIdx = Math.max(0, Math.min(stops.size() - 1, curIdx + delta));
+        View target = stops.get(nextIdx);
+        Ui.playClick(rootFrame, prefs);
+        if (nextIdx <= 1) mainScroll.smoothScrollTo(0, 0);
+        target.requestFocus();
+    }
+
+    private static boolean isDescendantOf(View v, ViewGroup parent) {
+        View cur = v;
+        while (cur != null) {
+            if (cur == parent) return true;
+            if (!(cur.getParent() instanceof View)) break;
+            cur = (View) cur.getParent();
+        }
+        return false;
+    }
+
     private void handleHomeBackPress() {
         if (minimalExpanded) {
             minimalExpanded = false;
@@ -1282,11 +1689,33 @@ public final class MainActivity extends Activity implements AppTileView.TileList
 
     private void executeMappedActionLocally(String mappedAction) {
         if (mappedAction == null || mappedAction.isEmpty() || "vpn".equals(mappedAction)) {
-            vpnModule.toggleNow(this, this);
+            runVpnActionWithPinCheck(getCurrentFocus(), () -> vpnModule.toggleNow(this, this));
+        } else if ("vpn_2".equals(mappedAction)) {
+            runVpnActionWithPinCheck(getCurrentFocus(), () -> vpnModule.toggleSlot(this, this, 2));
+        } else if ("vpn_3".equals(mappedAction)) {
+            runVpnActionWithPinCheck(getCurrentFocus(), () -> vpnModule.toggleSlot(this, this, 3));
         } else if ("home".equals(mappedAction)) {
             if (overlayHost.getVisibility() == View.VISIBLE) dismissOverlay();
             mainScroll.smoothScrollTo(0, 0);
             if (!activeTiles.isEmpty()) activeTiles.get(0).requestFocus();
+        } else if ("voice_search".equals(mappedAction)) {
+            searchModule.launchVoiceSearch(this);
+        } else if ("bluetooth".equals(mappedAction)) {
+            RamModule.openBluetoothSettings(this);
+        } else if ("usb".equals(mappedAction)) {
+            usbModule.openUsbOverlay(this, this, getCurrentFocus());
+        } else if ("kids_mode".equals(mappedAction)) {
+            if (prefs.isKidsMode()) {
+                runWithPinCheck(this, getCurrentFocus(), () -> {
+                    prefs.setKidsMode(false);
+                    rebuildTopModules();
+                    rebuildAppSections(null);
+                });
+            } else {
+                prefs.setKidsMode(true);
+                rebuildTopModules();
+                rebuildAppSections(null);
+            }
         } else if ("inputs".equals(mappedAction)) {
             inputsModule.openInputsOverlay(this, this, getCurrentFocus());
         } else if ("themes".equals(mappedAction)) {
@@ -1318,7 +1747,7 @@ public final class MainActivity extends Activity implements AppTileView.TileList
         } else {
             for (AppModel a : allApps) {
                 if (mappedAction.equals(a.packageName)) {
-                    appRepo.launchApp(this, a);
+                    onTileClick(a, getCurrentFocus());
                     return;
                 }
             }

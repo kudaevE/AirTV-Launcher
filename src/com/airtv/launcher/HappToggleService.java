@@ -183,12 +183,19 @@ public final class HappToggleService extends AccessibilityService {
 
     private void executeMappedAction(String action) {
         if (action == null || action.isEmpty() || "vpn".equals(action)) {
-            triggerGlobalHappToggle();
+            triggerGlobalVpnSlotToggle(1);
+        } else if ("vpn_2".equals(action)) {
+            triggerGlobalVpnSlotToggle(2);
+        } else if ("vpn_3".equals(action)) {
+            triggerGlobalVpnSlotToggle(3);
         } else if ("home".equals(action)) {
             returnToLauncher(null);
+        } else if ("bluetooth".equals(action)) {
+            RamModule.openBluetoothSettings(this);
         } else if ("inputs".equals(action) || "themes".equals(action)
                 || "settings".equals(action) || "music_overlay".equals(action)
-                || "yandex_music".equals(action) || "now_playing".equals(action)) {
+                || "yandex_music".equals(action) || "now_playing".equals(action)
+                || "voice_search".equals(action) || "usb".equals(action) || "kids_mode".equals(action)) {
             returnToLauncher(action);
         } else if ("yandex_wave".equals(action)) {
             Prefs p = new Prefs(this);
@@ -226,12 +233,57 @@ public final class HappToggleService extends AccessibilityService {
         } catch (Exception ignored) {}
     }
 
-    private void triggerGlobalHappToggle() {
+    private String resolveInstalledVpnPackage(Prefs prefs, int slot) {
+        PackageManager pm = getPackageManager();
+        String saved = prefs.getVpnPackageSlot(slot);
+        if (!saved.isEmpty()) {
+            try {
+                pm.getPackageInfo(saved, 0);
+                return saved;
+            } catch (Exception ignored) {}
+        }
+        if (slot > 1) return "";
+
+        String[] knownHapp = {"com.happproxy", "su.happ.proxyutility", "com.happ.proxy", "com.happ.proxyutility"};
+        for (String p : knownHapp) {
+            try {
+                pm.getPackageInfo(p, 0);
+                return p;
+            } catch (Exception ignored) {}
+        }
+        String[] keywords = {"happ", "v2ray", "amnezia", "wireguard", "byedpi", "hiddify", "nekobox", "outline", "vpn"};
+        try {
+            List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
+            for (String kw : keywords) {
+                for (android.content.pm.ApplicationInfo ai : apps) {
+                    if (ai == null || ai.packageName == null) continue;
+                    String low = ai.packageName.toLowerCase(Locale.ROOT);
+                    if (low.contains(kw) && !low.startsWith("com.android.") && !low.startsWith("com.google.")) {
+                        if (pm.getLeanbackLaunchIntentForPackage(ai.packageName) != null
+                                || pm.getLaunchIntentForPackage(ai.packageName) != null) {
+                            return ai.packageName;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private void triggerGlobalVpnSlotToggle(int slot) {
         try {
             Prefs prefs = new Prefs(this);
+            if (prefs.isPinLockVpn() && prefs.hasParentalPin()) {
+                returnToLauncher(slot <= 1 ? "vpn" : ("vpn_" + slot));
+                return;
+            }
             boolean active = isVpnActiveNow();
-            String pkg = prefs.getVpnPackage();
-            if (pkg.isEmpty()) pkg = "com.happproxy";
+            String pkg = resolveInstalledVpnPackage(prefs, slot);
+            if (pkg.isEmpty()) {
+                handler.post(() -> Toast.makeText(getApplicationContext(),
+                        I18n.t("VPN-клиент не найден", "No VPN app found"), Toast.LENGTH_SHORT).show());
+                return;
+            }
 
             PackageManager pm = getPackageManager();
             String uri = active ? "happ://disconnect_without_ui" : "happ://connect_without_ui";
@@ -248,7 +300,7 @@ public final class HappToggleService extends AccessibilityService {
                 return;
             }
 
-            // Fallback for non-Happ VPN clients (Amnezia, WireGuard, v2rayNG, Hiddify, NekoBox, etc.)
+            // Fallback for non-Happ VPN clients (Amnezia, WireGuard, v2rayNG, Hiddify, NekoBox, ByeDPI, etc.)
             if (prefs.isVpnOneClick()) {
                 armToggle(pkg);
             }

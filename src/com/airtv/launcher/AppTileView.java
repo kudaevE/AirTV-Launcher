@@ -75,6 +75,13 @@ public final class AppTileView extends View {
     private float vpnSwitchAnim;
     private ValueAnimator vpnAnimator;
 
+    private boolean hdmiCardMode;
+    private String hdmiLabel = "HDMI";
+    private int digitBadge = 0; // 1..9 when shown on Favorites tiles
+    private boolean lockedBadge;
+    private final TextPaint badgeTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF badgeRect = new RectF();
+
     public AppTileView(Context context, AppModel app, Prefs prefs, int cardW, int cardH,
                        boolean hideLabelOnFocus, TileListener listener) {
         super(context);
@@ -108,6 +115,11 @@ public final class AppTileView extends View {
         moveBadgePaint.setTextAlign(Paint.Align.CENTER);
         moveBadgePaint.setColor(Ui.COLOR_ACCENT);
 
+        badgeTextPaint.setTypeface(Ui.FONT_MEDIUM);
+        badgeTextPaint.setTextSize(Ui.dpf(context, 10.5f));
+        badgeTextPaint.setTextAlign(Paint.Align.CENTER);
+        badgeTextPaint.setFontFeatureSettings("tnum");
+
         setOnClickListener(v -> {
             if (listener != null) listener.onTileClick(app, this);
         });
@@ -122,7 +134,29 @@ public final class AppTileView extends View {
     public int getCardHeightPx() { return cardH; }
     public int getAccentColor() { return accentColor; }
     public boolean isVpnCardMode() { return vpnCardMode; }
+    public boolean isHdmiCardMode() { return hdmiCardMode; }
     public boolean isMoveMode() { return moveMode; }
+
+    public void setDigitBadge(int digit) {
+        if (this.digitBadge != digit) {
+            this.digitBadge = digit;
+            invalidate();
+        }
+    }
+
+    public void setLockedBadge(boolean locked) {
+        if (this.lockedBadge != locked) {
+            this.lockedBadge = locked;
+            invalidate();
+        }
+    }
+
+    public void setHdmiCardMode(String label) {
+        this.hdmiCardMode = true;
+        this.hdmiLabel = (label != null && !label.isEmpty()) ? label : "HDMI";
+        this.accentColor = 0xFF38BDF8;
+        invalidate();
+    }
 
     public void setMoveMode(boolean moving) {
         if (this.moveMode != moving) {
@@ -263,7 +297,9 @@ public final class AppTileView extends View {
         if (moveMode && listener != null) {
             if (listener.onTileMoveKey(app, keyCode)) return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_MENU) {
+        if (keyCode == KeyEvent.KEYCODE_MENU
+                || keyCode == KeyEvent.KEYCODE_BUTTON_X
+                || keyCode == KeyEvent.KEYCODE_BUTTON_Y) {
             if (listener != null) listener.onTileLongClick(app, this);
             return true;
         }
@@ -317,6 +353,19 @@ public final class AppTileView extends View {
 
         if (vpnCardMode) {
             CardArtwork.drawLiveVpnCard(canvas, cardRect, vpnLabel, vpnActive, vpnBusy, vpnSwitchAnim);
+        } else if (hdmiCardMode) {
+            fillPaint.setShader(new LinearGradient(cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
+                    0xFF151C28, 0xFF0C1018, Shader.TileMode.CLAMP));
+            canvas.drawRect(cardRect, fillPaint);
+            fillPaint.setShader(null);
+            badgeTextPaint.setColor(0xFF38BDF8);
+            badgeTextPaint.setTextSize(Ui.dpf(getContext(), 11f));
+            canvas.drawText("HDMI", cardRect.centerX(), cardRect.centerY() - Ui.dpf(getContext(), 6), badgeTextPaint);
+            badgeTextPaint.setColor(0xFFF5F5F7);
+            badgeTextPaint.setTextSize(Ui.dpf(getContext(), 15.5f));
+            CharSequence hTxt = TextUtils.ellipsize(hdmiLabel, badgeTextPaint, cardRect.width() - Ui.dp(getContext(), 18), TextUtils.TruncateAt.END);
+            canvas.drawText(hTxt, 0, hTxt.length(), cardRect.centerX(), cardRect.centerY() + Ui.dpf(getContext(), 14), badgeTextPaint);
+            badgeTextPaint.setTextSize(Ui.dpf(getContext(), 10.5f));
         } else if (bitmap != null && !bitmap.isRecycled()) {
             srcRect.set(0, 0, bitmap.getWidth(), bitmap.getHeight());
             dstRect.set(cardRect);
@@ -342,6 +391,34 @@ public final class AppTileView extends View {
                     new int[]{0x00FFFFFF, (peakAlpha << 24) | 0xFFFFFF, 0x00FFFFFF},
                     new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(cardRect, sheenPaint);
+        }
+
+        // Subtle digit shortcut badge (1..9) on Favorites + tiny lock indicator for PIN-locked apps
+        if (digitBadge >= 1 && digitBadge <= 9 && !moveMode
+                && (prefs == null || (prefs.isDigitShortcuts() && prefs.isShowDigitBadges()))) {
+            float bs = Ui.dpf(getContext(), 18f);
+            float m = Ui.dpf(getContext(), 7f);
+            float bx = vpnCardMode ? (cardRect.right - m - bs) : (cardRect.left + m);
+            badgeRect.set(bx, cardRect.top + m, bx + bs, cardRect.top + m + bs);
+            fillPaint.setColor(focusedState ? 0xE6FFFFFF : 0x99101218);
+            canvas.drawRoundRect(badgeRect, Ui.dpf(getContext(), 5.5f), Ui.dpf(getContext(), 5.5f), fillPaint);
+            badgeTextPaint.setColor(focusedState ? 0xFF0A0B0E : 0xD8F5F5F7);
+            badgeTextPaint.setTextSize(Ui.dpf(getContext(), 10.5f));
+            Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
+            float cy = badgeRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(String.valueOf(digitBadge), badgeRect.centerX(), cy, badgeTextPaint);
+        }
+        if (lockedBadge && !moveMode) {
+            float bs = Ui.dpf(getContext(), 20f);
+            float m = Ui.dpf(getContext(), 7f);
+            badgeRect.set(cardRect.right - m - bs, cardRect.top + m, cardRect.right - m, cardRect.top + m + bs);
+            fillPaint.setColor(0xB8101218);
+            canvas.drawRoundRect(badgeRect, Ui.dpf(getContext(), 6f), Ui.dpf(getContext(), 6f), fillPaint);
+            badgeTextPaint.setColor(Ui.COLOR_ACCENT_AMBER);
+            badgeTextPaint.setTextSize(Ui.dpf(getContext(), 10.5f));
+            Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
+            float cy = badgeRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText("🔒", badgeRect.centerX(), cy, badgeTextPaint);
         }
 
         canvas.restoreToCount(save);

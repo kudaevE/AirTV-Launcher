@@ -2,6 +2,8 @@ package com.airtv.launcher;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -11,10 +13,16 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Lightweight 4-arrow D-Pad Parental Lock overlay (e.g. ▲ ▲ ▼ ▶).
- * Protects Settings, Themes, and app card options from accidental kid/family changes.
+ * Hardened 4-arrow D-Pad Parental Lock overlay (e.g. ▲ ▲ ▼ ▶):
+ * - Double-entry confirmation when setting a new PIN (prevents accidental lockout)
+ * - Explicit "Disable lock" button instead of accidental bare OK wipe
+ * - 15-second lockout cooldown after 5 wrong attempts (persisted in Prefs)
+ * - Protects Settings, Themes, App actions, locked apps, Kids Mode exit, and optional VPN toggle
  */
 public final class PinLockOverlay {
+
+    private static final int MAX_FAILS = 5;
+    private static final long LOCKOUT_MS = 15_000L;
 
     private PinLockOverlay() {}
 
@@ -30,6 +38,8 @@ public final class PinLockOverlay {
         Prefs prefs = host.getPrefs();
         final String expected = prefs.getParentalPin();
         final StringBuilder entered = new StringBuilder();
+        final String[] firstPin = {null};
+        final Handler main = new Handler(Looper.getMainLooper());
 
         FrameLayout backdrop = new FrameLayout(ctx);
         backdrop.setBackgroundColor(0xD8000000);
@@ -43,7 +53,7 @@ public final class PinLockOverlay {
         panel.setPadding(Ui.dp(ctx, 28), Ui.dp(ctx, 24), Ui.dp(ctx, 28), Ui.dp(ctx, 22));
         panel.setClickable(true);
 
-        int panelW = Math.min(Ui.dp(ctx, 430), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        int panelW = Math.min(Ui.dp(ctx, 440), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.CENTER;
@@ -71,8 +81,8 @@ public final class PinLockOverlay {
         sub.setTextColor(Ui.COLOR_TEXT_SECONDARY);
         sub.setGravity(Gravity.CENTER);
         sub.setText(setupMode
-                ? I18n.t("Нажмите 4 любые стрелки ▲ ▼ ◀ ▶ на пульте\n(OK — сбросить замок, Назад — отмена)",
-                        "Press any 4 arrows ▲ ▼ ◀ ▶ on your remote\n(OK to remove lock, Back to cancel)")
+                ? I18n.t("Нажмите 4 стрелки ▲ ▼ ◀ ▶ (потребуется повтор для проверки)",
+                        "Press 4 arrows ▲ ▼ ◀ ▶ (you will confirm once more)")
                 : I18n.t("Нажмите 4 стрелки пульта ▲ ▼ ◀ ▶", "Press your 4 remote arrows ▲ ▼ ◀ ▶"));
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -107,6 +117,20 @@ public final class PinLockOverlay {
             slots[i] = tv;
         }
 
+        if (setupMode && prefs.hasParentalPin()) {
+            TextView disableHint = new TextView(ctx);
+            disableHint.setTypeface(Ui.FONT_MEDIUM);
+            Ui.setTextSizeU(disableHint, 12.2f);
+            disableHint.setTextColor(Ui.COLOR_ACCENT_AMBER);
+            disableHint.setGravity(Gravity.CENTER);
+            disableHint.setText(I18n.t("Удерживайте OK (или нажмите MENU) — отключить замок",
+                    "Hold OK (or press MENU) to remove PIN lock"));
+            LinearLayout.LayoutParams dhLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            dhLp.topMargin = Ui.dp(ctx, 16);
+            panel.addView(disableHint, dhLp);
+        }
+
         Runnable refreshSlots = () -> {
             for (int i = 0; i < 4; i++) {
                 boolean filled = i < entered.length();
@@ -121,15 +145,61 @@ public final class PinLockOverlay {
             }
         };
 
+        Runnable shakeSlots = () -> slotsRow.animate().translationX(Ui.dpf(ctx, 10)).setDuration(60)
+                .withEndAction(() -> slotsRow.animate().translationX(-Ui.dpf(ctx, 10)).setDuration(60)
+                        .withEndAction(() -> slotsRow.animate().translationX(0f).setDuration(60).start())
+                        .start()).start();
+
+        Runnable updateLockoutText = new Runnable() {
+            @Override
+            public void run() {
+                if (!backdrop.isAttachedToWindow()) return;
+                long leftMs = prefs.getPinLockoutUntilMs() - System.currentTimeMillis();
+                if (leftMs > 0L) {
+                    int sec = (int) Math.ceil(leftMs / 1000.0);
+                    sub.setTextColor(Ui.COLOR_ACCENT_AMBER);
+                    sub.setText(I18n.t("Слишком много попыток — подождите ", "Too many attempts — wait ")
+                            + sec + I18n.t(" сек", "s"));
+                    main.postDelayed(this, 500L);
+                } else {
+                    sub.setTextColor(Ui.COLOR_TEXT_SECONDARY);
+                    sub.setText(I18n.t("Нажмите 4 стрелки пульта ▲ ▼ ◀ ▶", "Press your 4 remote arrows ▲ ▼ ◀ ▶"));
+                }
+            }
+        };
+        if (!setupMode && prefs.getPinLockoutUntilMs() > System.currentTimeMillis()) {
+            backdrop.post(updateLockoutText);
+        }
+
+        final boolean[] okLongCleared = {false};
         slotsRow.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (setupMode && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
-                prefs.setParentalPin("");
-                Toast.makeText(ctx, I18n.t("Родительский замок отключён", "Parental lock disabled"),
-                        Toast.LENGTH_SHORT).show();
-                if (onSuccess != null) onSuccess.run();
-                return true;
+
+            if (setupMode && prefs.hasParentalPin()) {
+                if (keyCode == KeyEvent.KEYCODE_MENU
+                        || ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+                            && event.getRepeatCount() >= 4)) {
+                    if (!okLongCleared[0]) {
+                        okLongCleared[0] = true;
+                        prefs.setParentalPin("");
+                        prefs.setKidsMode(false);
+                        Ui.playToggle(v, prefs, false);
+                        Toast.makeText(ctx, I18n.t("Родительский замок отключён", "Parental lock disabled"),
+                                Toast.LENGTH_SHORT).show();
+                        if (onSuccess != null) onSuccess.run();
+                    }
+                    return true;
+                }
             }
+
+            if (!setupMode) {
+                long leftMs = prefs.getPinLockoutUntilMs() - System.currentTimeMillis();
+                if (leftMs > 0L) {
+                    updateLockoutText.run();
+                    return true;
+                }
+            }
+
             char ch = keyToArrowChar(keyCode);
             if (ch == 0) return false;
             Ui.playClick(v, prefs);
@@ -139,20 +209,47 @@ public final class PinLockOverlay {
             if (entered.length() == 4) {
                 String code = entered.toString();
                 if (setupMode) {
-                    prefs.setParentalPin(code);
-                    Toast.makeText(ctx, I18n.t("Замок установлен: ", "PIN saved: ") + formatArrows(code),
-                            Toast.LENGTH_SHORT).show();
-                    if (onSuccess != null) onSuccess.run();
+                    if (firstPin[0] == null) {
+                        firstPin[0] = code;
+                        entered.setLength(0);
+                        title.setText(I18n.t("Повторите PIN ещё раз", "Confirm your PIN"));
+                        sub.setText(I18n.t("Введите те же 4 стрелки для проверки", "Enter the same 4 arrows again"));
+                        refreshSlots.run();
+                    } else if (code.equals(firstPin[0])) {
+                        prefs.setParentalPin(code);
+                        prefs.setPinFailCount(0);
+                        prefs.setPinLockoutUntilMs(0L);
+                        Ui.playConfirm(v, prefs);
+                        Toast.makeText(ctx, I18n.t("Замок установлен: ", "PIN saved: ") + formatArrows(code),
+                                Toast.LENGTH_SHORT).show();
+                        if (onSuccess != null) onSuccess.run();
+                    } else {
+                        firstPin[0] = null;
+                        entered.setLength(0);
+                        title.setText(I18n.t("Задайте PIN из 4 стрелок", "Set 4-arrow PIN"));
+                        sub.setText(I18n.t("Комбинации не совпали — попробуйте заново", "PINs didn't match — try again"));
+                        refreshSlots.run();
+                        shakeSlots.run();
+                    }
                 } else if (code.equals(expected)) {
+                    prefs.setPinFailCount(0);
+                    prefs.setPinLockoutUntilMs(0L);
+                    Ui.playConfirm(v, prefs);
                     if (onSuccess != null) onSuccess.run();
                 } else {
                     entered.setLength(0);
                     refreshSlots.run();
-                    slotsRow.animate().translationX(Ui.dpf(ctx, 10)).setDuration(60)
-                            .withEndAction(() -> slotsRow.animate().translationX(-Ui.dpf(ctx, 10)).setDuration(60)
-                                    .withEndAction(() -> slotsRow.animate().translationX(0f).setDuration(60).start())
-                                    .start()).start();
-                    Toast.makeText(ctx, I18n.t("Неверный PIN", "Wrong PIN"), Toast.LENGTH_SHORT).show();
+                    shakeSlots.run();
+                    int fails = prefs.getPinFailCount() + 1;
+                    if (fails >= MAX_FAILS) {
+                        prefs.setPinFailCount(0);
+                        prefs.setPinLockoutUntilMs(System.currentTimeMillis() + LOCKOUT_MS);
+                        updateLockoutText.run();
+                    } else {
+                        prefs.setPinFailCount(fails);
+                        Toast.makeText(ctx, I18n.t("Неверный PIN (", "Wrong PIN (") + fails + "/" + MAX_FAILS + ")",
+                                Toast.LENGTH_SHORT).show();
+                    }
                 }
             }
             return true;

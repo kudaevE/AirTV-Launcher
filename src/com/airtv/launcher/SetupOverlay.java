@@ -75,7 +75,7 @@ public final class SetupOverlay {
                             host.showOverlay(buildStep2Backdrop(ctx, host), null);
                         }), null));
 
-        for (WeatherService.CityResult c : WeatherService.PRESET_CITIES) {
+        for (WeatherService.CityResult c : WeatherService.getPresetCities()) {
             addSheetRow(ctx, list, true, c.name, c.subtitle, () -> {
                 prefs.setWeatherLocation(c.name, c.lat, c.lon);
                 host.getWeatherModule().refresh(true);
@@ -190,11 +190,25 @@ public final class SetupOverlay {
                 host.dismissOverlayToHome();
             });
         } else {
-            first = addSheetRow(ctx, panel, false,
-                    I18n.t("Готово — открыть главный экран", "Done — open Home screen"), "", () -> {
-                        prefs.setSetupDone(true);
-                        host.dismissOverlayToHome();
-                    });
+            if (!HappToggleService.isServiceEnabled(ctx)) {
+                first = addSheetRow(ctx, panel, false,
+                        I18n.t("Включить службу кнопок пульта (1 клик)", "Enable remote key service (1-click)"),
+                        "ADB", () -> LocalAdb.enableKeyServiceAsync(ctx, res -> {
+                            Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show();
+                            host.showOverlay(buildStep3Home(ctx, host), null);
+                        }));
+                addSheetRow(ctx, panel, true,
+                        I18n.t("Готово — открыть главный экран", "Done — open Home screen"), "", () -> {
+                            prefs.setSetupDone(true);
+                            host.dismissOverlayToHome();
+                        });
+            } else {
+                first = addSheetRow(ctx, panel, false,
+                        I18n.t("Готово — открыть главный экран", "Done — open Home screen"), "", () -> {
+                            prefs.setSetupDone(true);
+                            host.dismissOverlayToHome();
+                        });
+            }
         }
 
         first.post(first::requestFocus);

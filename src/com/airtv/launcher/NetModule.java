@@ -30,6 +30,7 @@ public final class NetModule implements ModuleRegistry.TopModule {
     private LinearLayout pillView;
     private Ui.GlyphView iconView;
     private TextView labelView;
+    private MainActivity hostRef;
 
     @Override
     public String getId() { return "net"; }
@@ -39,6 +40,7 @@ public final class NetModule implements ModuleRegistry.TopModule {
 
     @Override
     public View createView(Context ctx, MainActivity host) {
+        this.hostRef = host;
         cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
 
         LinearLayout item = new LinearLayout(ctx);
@@ -112,7 +114,12 @@ public final class NetModule implements ModuleRegistry.TopModule {
             netCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    main.post(() -> { online = true; updateVisibility(); });
+                    main.post(() -> { online = checkOnlineNow(); updateVisibility(); });
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    main.post(() -> { online = checkOnlineNow(); updateVisibility(); });
                 }
 
                 @Override
@@ -138,7 +145,10 @@ public final class NetModule implements ModuleRegistry.TopModule {
             Network active = cm.getActiveNetwork();
             if (active == null) return false;
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
-            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                return false;
+            }
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         } catch (Exception e) {
             return true;
         }
@@ -146,7 +156,11 @@ public final class NetModule implements ModuleRegistry.TopModule {
 
     private void updateVisibility() {
         if (pillView != null) {
-            pillView.setVisibility(online ? View.GONE : View.VISIBLE);
+            int next = online ? View.GONE : View.VISIBLE;
+            if (pillView.getVisibility() != next) {
+                pillView.setVisibility(next);
+                if (hostRef != null) hostRef.syncTopRailFocusLinks();
+            }
         }
     }
 }

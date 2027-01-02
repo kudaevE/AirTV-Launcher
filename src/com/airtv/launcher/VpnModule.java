@@ -88,7 +88,22 @@ public final class VpnModule implements ModuleRegistry.TopModule {
     }
 
     public void toggleNow(Context ctx, MainActivity host) {
-        handleQuickAction(ctx, host);
+        handleQuickActionForPkg(ctx, host, resolveVpnPackage(host));
+    }
+
+    public void toggleSlot(Context ctx, MainActivity host, int slot) {
+        if (slot <= 1) {
+            toggleNow(ctx, host);
+            return;
+        }
+        String pkg = host.getPrefs().getVpnPackageSlot(slot);
+        if (pkg.isEmpty() || !host.getAppRepository().isPackageInstalled(pkg)) {
+            Toast.makeText(ctx, I18n.t("VPN слот " + slot + " не настроен — выберите в меню VPN",
+                    "VPN slot " + slot + " not set — choose in VPN menu"), Toast.LENGTH_SHORT).show();
+            openVpnMenu(ctx, host, pillView);
+            return;
+        }
+        handleQuickActionForPkg(ctx, host, pkg);
     }
 
     @Override
@@ -133,14 +148,14 @@ public final class VpnModule implements ModuleRegistry.TopModule {
             Ui.animateFocusScale(v, hasFocus, 1.04f);
             updateVisuals();
         });
-        item.setOnClickListener(v -> handleQuickAction(ctx, host));
+        item.setOnClickListener(v -> host.runVpnActionWithPinCheck(item, () -> handleQuickAction(ctx, host)));
         item.setOnLongClickListener(v -> {
-            openVpnMenu(ctx, host, item);
+            host.runVpnActionWithPinCheck(item, () -> openVpnMenu(ctx, host, item));
             return true;
         });
         item.setOnKeyListener((v, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_MENU && event.getAction() == KeyEvent.ACTION_DOWN) {
-                openVpnMenu(ctx, host, item);
+                host.runVpnActionWithPinCheck(item, () -> openVpnMenu(ctx, host, item));
                 return true;
             }
             return false;
@@ -309,8 +324,11 @@ public final class VpnModule implements ModuleRegistry.TopModule {
     }
 
     private void handleQuickAction(Context ctx, MainActivity host) {
-        String pkg = resolveVpnPackage(host);
-        if (pkg.isEmpty()) {
+        handleQuickActionForPkg(ctx, host, resolveVpnPackage(host));
+    }
+
+    private void handleQuickActionForPkg(Context ctx, MainActivity host, String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
             openVpnMenu(ctx, host, pillView);
             return;
         }
@@ -361,37 +379,44 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         LinearLayout panel = new LinearLayout(ctx);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Ui.createPanelBackground(ctx, 18));
-        panel.setPadding(Ui.dp(ctx, 24), Ui.dp(ctx, 20), Ui.dp(ctx, 24), Ui.dp(ctx, 20));
+        panel.setPadding(Ui.dp(ctx, 24), Ui.dp(ctx, 20), Ui.dp(ctx, 24), Ui.dp(ctx, 18));
         panel.setClickable(true);
 
-        int panelW = Math.min(Ui.dp(ctx, 540), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                panelW, FrameLayout.LayoutParams.WRAP_CONTENT);
+        int panelW = Math.min(Ui.dp(ctx, 560), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
+        int panelH = Math.min(Ui.dp(ctx, 468), Ui.screenHeightPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(panelW, panelH);
         lp.gravity = Gravity.CENTER;
         backdrop.addView(panel, lp);
 
         TextView title = new TextView(ctx);
         title.setTypeface(Ui.FONT_MEDIUM);
-        title.setTextSize(19f);
+        Ui.setTextSizeU(title, 19f);
         title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
         title.setText("Happ / VPN");
         panel.addView(title);
 
         TextView status = new TextView(ctx);
         status.setTypeface(Ui.FONT_REGULAR);
-        status.setTextSize(13f);
+        Ui.setTextSizeU(status, 13f);
         status.setTextColor(vpnActive ? Ui.COLOR_ACCENT_GREEN : Ui.COLOR_TEXT_SECONDARY);
         String pkgText = pkg.isEmpty() ? I18n.t("VPN-клиент не найден", "No VPN app found") : name + " (" + pkg + ")";
         status.setText((vpnActive ? I18n.t("● Подключён  ·  ", "● Connected  ·  ") : I18n.t("○ Отключён  ·  ", "○ Disconnected  ·  ")) + pkgText);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         stLp.topMargin = Ui.dp(ctx, 4);
-        stLp.bottomMargin = Ui.dp(ctx, 16);
+        stLp.bottomMargin = Ui.dp(ctx, 12);
         panel.addView(status, stLp);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         View firstBtn = null;
         if (!pkg.isEmpty()) {
-            firstBtn = addMenuRow(ctx, panel,
+            firstBtn = addMenuRow(ctx, list,
                     I18n.t("Открыть ", "Open ") + name + I18n.t(" (выбор сервера)", " (server list)"),
                     I18n.t("Открывает полный интерфейс приложения", "Opens the full VPN application UI"),
                     () -> {
@@ -420,7 +445,7 @@ public final class VpnModule implements ModuleRegistry.TopModule {
             }
         };
 
-        View oneClickBtn = addMenuRowRefs(ctx, panel, "", "", oneClickTitleRef, oneClickSubRef, () -> {
+        View oneClickBtn = addMenuRowRefs(ctx, list, "", "", oneClickTitleRef, oneClickSubRef, () -> {
             if (!headlessNative && !serviceOn) {
                 host.dismissOverlay();
                 openAccessibilitySettings(ctx);
@@ -434,28 +459,66 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         refreshOneClickText.run();
         if (firstBtn == null) firstBtn = oneClickBtn;
 
-        addMenuRow(ctx, panel,
-                I18n.t("Проверить текущий IP и страну", "Check current IP & country"),
-                I18n.t("Показывает внешний IP-адрес ТВ", "Check live external IP location"),
+        addMenuRow(ctx, list,
+                I18n.t("Проверить IP, страну и YouTube", "Check IP, country & YouTube"),
+                I18n.t("Показывает внешний IPv4-адрес и доступность YouTube", "Shows live IPv4 address & YouTube reachability"),
                 () -> {
-                    Toast.makeText(ctx, I18n.t("Проверяем IP...", "Checking IP..."), Toast.LENGTH_SHORT).show();
-                    host.getWeatherService().detectCityAsync(list -> {
-                        if (list == null || list.isEmpty()) {
+                    status.setText(I18n.t("Проверяем IP и YouTube…", "Checking IP & YouTube…"));
+                    host.getWeatherService().runNetworkDiagAsync(diag -> {
+                        if (diag == null || (diag.ip.isEmpty() && diag.city.isEmpty())) {
+                            status.setText(I18n.t("✕ Нет ответа от сети", "✕ Network unreachable"));
                             Toast.makeText(ctx, I18n.t("Нет ответа от сети", "Network error"), Toast.LENGTH_SHORT).show();
                         } else {
-                            WeatherService.CityResult r = list.get(0);
-                            status.setText((vpnActive ? I18n.t("● Подключён  ·  ", "● Connected  ·  ") : I18n.t("○ Отключён  ·  ", "○ Disconnected  ·  "))
-                                    + r.name + (r.subtitle.isEmpty() ? "" : ", " + r.subtitle));
+                            String loc = diag.city + (diag.country.isEmpty() ? "" : ", " + diag.country);
+                            String ipPart = diag.ip.isEmpty() ? "" : ("IP: " + diag.ip + "  ·  ");
+                            String ytPart = diag.youtubeOk ? "  ·  YouTube ✓" : "  ·  YouTube ✕";
+                            String full = (vpnActive ? "● " : "○ ") + ipPart + loc + ytPart;
+                            status.setText(full);
+                            Toast.makeText(ctx, full, Toast.LENGTH_LONG).show();
                         }
                     });
                 });
 
-        addMenuRow(ctx, panel,
-                I18n.t("Выбрать другое VPN-приложение", "Choose another VPN app"),
-                I18n.t("Happ, v2rayNG, Amnezia, WireGuard и др.", "Happ, v2rayNG, Amnezia, WireGuard, etc."),
-                () -> host.showOverlay(buildVpnPicker(ctx, host), null));
+        addMenuRow(ctx, list,
+                I18n.t("Основной VPN (Слот 1): ", "Primary VPN (Slot 1): ") + (pkg.isEmpty() ? I18n.t("Авто", "Auto") : name),
+                I18n.t("Happ, v2rayNG, Amnezia, WireGuard, ByeDPI и др.", "Happ, v2rayNG, Amnezia, WireGuard, ByeDPI, etc."),
+                () -> host.showOverlay(buildVpnPickerForSlot(ctx, host, 1), null));
 
-        addMenuRow(ctx, panel,
+        String pkg2 = prefs.getVpnPackageSlot(2);
+        String name2 = pkg2.isEmpty() ? I18n.t("Не задан", "Not set") : resolveVpnLabel(host, pkg2);
+        addMenuRow(ctx, list,
+                I18n.t("Резервный VPN / DPI (Слот 2): ", "Secondary VPN / DPI (Slot 2): ") + name2,
+                pkg2.isEmpty() ? I18n.t("Например ByeDPI или запасной клиент", "e.g. ByeDPI or fallback client")
+                        : I18n.t("Нажмите OK для запуска / выбора  ·  ", "OK to launch / change  ·  ") + pkg2,
+                () -> host.showOverlay(buildVpnPickerForSlot(ctx, host, 2), null));
+        if (!pkg2.isEmpty()) {
+            addMenuRow(ctx, list,
+                    I18n.t("▶ Запустить Слот 2 (", "▶ Toggle Slot 2 (") + name2 + ")",
+                    I18n.t("Быстрое переключение резервного клиента", "Quick-toggle secondary client"),
+                    () -> {
+                        host.dismissOverlay();
+                        toggleSlot(ctx, host, 2);
+                    });
+        }
+
+        String pkg3 = prefs.getVpnPackageSlot(3);
+        String name3 = pkg3.isEmpty() ? I18n.t("Не задан", "Not set") : resolveVpnLabel(host, pkg3);
+        addMenuRow(ctx, list,
+                I18n.t("Запасной VPN (Слот 3): ", "Backup VPN (Slot 3): ") + name3,
+                pkg3.isEmpty() ? I18n.t("Можно назначить на отдельную кнопку пульта", "Can be mapped to a separate remote key")
+                        : pkg3,
+                () -> host.showOverlay(buildVpnPickerForSlot(ctx, host, 3), null));
+        if (!pkg3.isEmpty()) {
+            addMenuRow(ctx, list,
+                    I18n.t("▶ Запустить Слот 3 (", "▶ Toggle Slot 3 (") + name3 + ")",
+                    I18n.t("Быстрое переключение 3-го клиента", "Quick-toggle 3rd client"),
+                    () -> {
+                        host.dismissOverlay();
+                        toggleSlot(ctx, host, 3);
+                    });
+        }
+
+        addMenuRow(ctx, list,
                 I18n.t("Системные настройки VPN", "System VPN settings"),
                 I18n.t("Экран VPN в настройках Android", "Android VPN settings screen"),
                 () -> {
@@ -469,13 +532,13 @@ public final class VpnModule implements ModuleRegistry.TopModule {
                     }
                 });
 
-        addMenuRow(ctx, panel, I18n.t("Закрыть", "Close"), "", host::dismissOverlay);
+        addMenuRow(ctx, list, I18n.t("Закрыть", "Close"), "", host::dismissOverlay);
 
         firstBtn.post(firstBtn::requestFocus);
         return backdrop;
     }
 
-    private View buildVpnPicker(Context ctx, MainActivity host) {
+    private View buildVpnPickerForSlot(Context ctx, MainActivity host, int slot) {
         Prefs prefs = host.getPrefs();
         List<AppModel> all = host.getAppRepository().getCachedApps();
 
@@ -509,9 +572,11 @@ public final class VpnModule implements ModuleRegistry.TopModule {
 
         TextView title = new TextView(ctx);
         title.setTypeface(Ui.FONT_MEDIUM);
-        title.setTextSize(18f);
+        Ui.setTextSizeU(title, 18f);
         title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
-        title.setText(I18n.t("Приложение для кнопки VPN", "VPN button app"));
+        title.setText(slot <= 1
+                ? I18n.t("Приложение для кнопки VPN (Слот 1)", "VPN button app (Slot 1)")
+                : I18n.t("Выбрать VPN / DPI для Слота ", "Choose VPN / DPI for Slot ") + slot);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tLp.bottomMargin = Ui.dp(ctx, 12);
@@ -523,18 +588,20 @@ public final class VpnModule implements ModuleRegistry.TopModule {
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        View first = addMenuRow(ctx, list, I18n.t("Автоопределение VPN", "Auto-detect VPN"),
-                I18n.t("Автоматический поиск Happ или другого VPN", "Automatically detect Happ or another VPN"), () -> {
-                    prefs.setVpnPackage("");
+        View first = addMenuRow(ctx, list,
+                slot <= 1 ? I18n.t("Автоопределение VPN", "Auto-detect VPN") : I18n.t("Очистить слот", "Clear slot"),
+                slot <= 1 ? I18n.t("Автоматический поиск Happ или другого VPN", "Automatically detect Happ or another VPN")
+                        : I18n.t("Убрать привязку из слота ", "Remove app from slot ") + slot, () -> {
+                    prefs.setVpnPackageSlot(slot, "");
                     updateVisuals();
-                    host.dismissOverlay();
+                    host.showOverlay(buildVpnOverlay(ctx, host), null);
                 });
 
         for (AppModel app : sorted) {
             addMenuRow(ctx, list, app.label, app.packageName, () -> {
-                prefs.setVpnPackage(app.packageName);
+                prefs.setVpnPackageSlot(slot, app.packageName);
                 updateVisuals();
-                host.dismissOverlay();
+                host.showOverlay(buildVpnOverlay(ctx, host), null);
             });
         }
 

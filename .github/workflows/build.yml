@@ -51,8 +51,8 @@ jobs:
             --java build/gen \
             --min-sdk-version 26 \
             --target-sdk-version 35 \
-            --version-code 14 \
-            --version-name 6.1.0 \
+            --version-code 15 \
+            --version-name 7.0.0 \
             -A assets \
             -o build/airtv-unaligned.apk \
             build/res.zip

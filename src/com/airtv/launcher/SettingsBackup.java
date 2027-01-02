@@ -1,8 +1,10 @@
 package com.airtv.launcher;
 
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -33,7 +35,7 @@ import java.util.concurrent.Executors;
 public final class SettingsBackup {
 
     private static final String BACKUP_FILENAME = "airtv-backup.json";
-    public static final String CURRENT_VERSION = "6.1.0";
+    public static final String CURRENT_VERSION = "7.0.0";
     private static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/kudaevE/AirTV-Launcher/releases/latest";
 
@@ -78,7 +80,11 @@ public final class SettingsBackup {
     private SettingsBackup() {}
 
     public static String exportSettings(Context ctx, Prefs prefs) {
-        String json = prefs.exportToJson();
+        return exportSettings(ctx, prefs, true);
+    }
+
+    public static String exportSettings(Context ctx, Prefs prefs, boolean fullBundle) {
+        String json = prefs.exportToJson(ctx, fullBundle);
         byte[] data = json.getBytes(StandardCharsets.UTF_8);
 
         File appDir = ctx.getExternalFilesDir(null);
@@ -90,6 +96,13 @@ public final class SettingsBackup {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
+                // Remove older MediaStore entry with same name so Downloads never duplicates airtv-backup (1).json
+                try {
+                    ctx.getContentResolver().delete(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            MediaStore.Downloads.DISPLAY_NAME + "=?",
+                            new String[]{BACKUP_FILENAME});
+                } catch (Exception ignored) {}
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.Downloads.DISPLAY_NAME, BACKUP_FILENAME);
                 cv.put(MediaStore.Downloads.MIME_TYPE, "application/json");
@@ -113,22 +126,49 @@ public final class SettingsBackup {
     }
 
     public static boolean importSettings(Context ctx, Prefs prefs) {
+        // 1. Android 10-15 Scoped Storage safe MediaStore.Downloads lookup first
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try (Cursor c = ctx.getContentResolver().query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"airtv-backup%.json"},
+                    MediaStore.Downloads.DATE_MODIFIED + " DESC")) {
+                if (c != null && c.moveToFirst()) {
+                    long id = c.getLong(0);
+                    Uri uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                    try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
+                        if (is != null) {
+                            String raw = readStreamUtf8(is);
+                            if (prefs.importFromJson(ctx, raw)) return true;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // 2. App-scoped external dir (ADB-pushable on Android 8-15 without Scoped Storage blocks!) & legacy Download
         File[] candidates = new File[]{
-                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BACKUP_FILENAME),
-                ctx.getExternalFilesDir(null) != null ? new File(ctx.getExternalFilesDir(null), BACKUP_FILENAME) : null
+                ctx.getExternalFilesDir(null) != null ? new File(ctx.getExternalFilesDir(null), BACKUP_FILENAME) : null,
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), BACKUP_FILENAME)
         };
         for (File f : candidates) {
             if (f != null && f.exists() && f.canRead()) {
-                try (FileInputStream fis = new FileInputStream(f);
-                     BufferedReader br = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    if (prefs.importFromJson(sb.toString())) return true;
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    if (prefs.importFromJson(ctx, readStreamUtf8(fis))) return true;
                 } catch (Exception ignored) {}
             }
         }
         return false;
+    }
+
+    private static String readStreamUtf8(InputStream is) throws Exception {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            return sb.toString();
+        }
     }
 
     private static final long SILENT_CHECK_INTERVAL_MS = 72L * 3600L * 1000L;

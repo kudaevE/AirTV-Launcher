@@ -2,10 +2,15 @@ package com.airtv.launcher;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -91,7 +96,46 @@ public final class Prefs {
     private static final String KEY_WEATHER_FAHRENHEIT = "weather_fahrenheit";
 
     private static final String KEY_VPN_PKG = "vpn_pkg";
+    private static final String KEY_VPN_PKG_2 = "vpn_pkg_2";
+    private static final String KEY_VPN_PKG_3 = "vpn_pkg_3";
     private static final String KEY_VPN_ONE_CLICK = "vpn_one_click";
+    private static final String KEY_STOCK_HOME_CMP = "stock_home_component";
+
+    private static final String KEY_CATEGORIES = "categories_json";
+    private static final String KEY_PINNED_HDMI = "pinned_hdmi_json";
+    private static final String KEY_KIDS_MODE = "kids_mode";
+    private static final String KEY_KIDS_PKGS = "kids_pkgs";
+    private static final String KEY_LOCKED_PKGS = "locked_pkgs";
+    private static final String KEY_PIN_LOCK_VPN = "pin_lock_vpn";
+    private static final String KEY_PIN_FAIL_COUNT = "pin_fail_count";
+    private static final String KEY_PIN_LOCKOUT_MS = "pin_lockout_until_ms";
+    private static final String KEY_AUTOLAUNCH_PKG = "autolaunch_pkg";
+    private static final String KEY_SHOW_DIGIT_BADGES = "show_digit_badges";
+    private static final String KEY_SENIOR_LARGE_UI = "senior_large_ui";
+    private static final String KEY_SHOW_SEARCH = "show_search";
+    private static final String KEY_USB_ACTION_PKG = "usb_action_pkg";
+
+    public static final class CategoryRow {
+        public final String id;
+        public final String name;
+        public final List<String> packages;
+
+        public CategoryRow(String id, String name, List<String> packages) {
+            this.id = id != null ? id : "";
+            this.name = name != null ? name : "";
+            this.packages = packages != null ? packages : new ArrayList<>();
+        }
+    }
+
+    public static final class PinnedHdmi {
+        public final String inputId;
+        public final String label;
+
+        public PinnedHdmi(String inputId, String label) {
+            this.inputId = inputId != null ? inputId : "";
+            this.label = label != null ? label : "HDMI";
+        }
+    }
 
     private static final String KEY_YM_TOKEN = "ym_oauth_token";
     private static final String KEY_YM_UID = "ym_uid";
@@ -587,8 +631,228 @@ public final class Prefs {
     public String getVpnPackage() { return sp.getString(KEY_VPN_PKG, ""); }
     public void setVpnPackage(String pkg) { sp.edit().putString(KEY_VPN_PKG, pkg != null ? pkg : "").apply(); }
 
+    public String getVpnPackageSlot(int slot) {
+        if (slot == 2) return sp.getString(KEY_VPN_PKG_2, "");
+        if (slot == 3) return sp.getString(KEY_VPN_PKG_3, "");
+        return getVpnPackage();
+    }
+
+    public void setVpnPackageSlot(int slot, String pkg) {
+        String v = pkg != null ? pkg : "";
+        if (slot == 2) sp.edit().putString(KEY_VPN_PKG_2, v).apply();
+        else if (slot == 3) sp.edit().putString(KEY_VPN_PKG_3, v).apply();
+        else setVpnPackage(v);
+    }
+
     public boolean isVpnOneClick() { return sp.getBoolean(KEY_VPN_ONE_CLICK, true); }
     public void setVpnOneClick(boolean enabled) { sp.edit().putBoolean(KEY_VPN_ONE_CLICK, enabled).apply(); }
+
+    public String getStockHomeComponent() { return sp.getString(KEY_STOCK_HOME_CMP, ""); }
+    public void setStockHomeComponent(String cmp) { sp.edit().putString(KEY_STOCK_HOME_CMP, cmp != null ? cmp.trim() : "").apply(); }
+
+    public boolean isKidsMode() { return sp.getBoolean(KEY_KIDS_MODE, false); }
+    public void setKidsMode(boolean on) { sp.edit().putBoolean(KEY_KIDS_MODE, on).apply(); }
+
+    public Set<String> getKidsPackages() { return readCsvSet(KEY_KIDS_PKGS); }
+    public boolean isKidsPackage(String pkg) { return getKidsPackages().contains(pkg); }
+    public void setKidsPackage(String pkg, boolean allowed) {
+        Set<String> s = getKidsPackages();
+        if (allowed) s.add(pkg); else s.remove(pkg);
+        writeCsvSet(KEY_KIDS_PKGS, s);
+    }
+
+    public Set<String> getLockedPackages() { return readCsvSet(KEY_LOCKED_PKGS); }
+    public boolean isAppLocked(String pkg) { return hasParentalPin() && getLockedPackages().contains(pkg); }
+    public void setAppLocked(String pkg, boolean locked) {
+        Set<String> s = getLockedPackages();
+        if (locked) s.add(pkg); else s.remove(pkg);
+        writeCsvSet(KEY_LOCKED_PKGS, s);
+    }
+
+    public boolean isPinLockVpn() { return sp.getBoolean(KEY_PIN_LOCK_VPN, false); }
+    public void setPinLockVpn(boolean on) { sp.edit().putBoolean(KEY_PIN_LOCK_VPN, on).apply(); }
+
+    public int getPinFailCount() { return sp.getInt(KEY_PIN_FAIL_COUNT, 0); }
+    public void setPinFailCount(int n) { sp.edit().putInt(KEY_PIN_FAIL_COUNT, Math.max(0, n)).apply(); }
+
+    public long getPinLockoutUntilMs() { return sp.getLong(KEY_PIN_LOCKOUT_MS, 0L); }
+    public void setPinLockoutUntilMs(long ts) { sp.edit().putLong(KEY_PIN_LOCKOUT_MS, Math.max(0L, ts)).apply(); }
+
+    public String getAutoLaunchPkg() { return sp.getString(KEY_AUTOLAUNCH_PKG, ""); }
+    public void setAutoLaunchPkg(String pkg) { sp.edit().putString(KEY_AUTOLAUNCH_PKG, pkg != null ? pkg.trim() : "").apply(); }
+
+    public boolean isShowDigitBadges() { return sp.getBoolean(KEY_SHOW_DIGIT_BADGES, true); }
+    public void setShowDigitBadges(boolean on) { sp.edit().putBoolean(KEY_SHOW_DIGIT_BADGES, on).apply(); }
+
+    public boolean isSeniorLargeUi() { return sp.getBoolean(KEY_SENIOR_LARGE_UI, false); }
+    public void setSeniorLargeUi(boolean on) { sp.edit().putBoolean(KEY_SENIOR_LARGE_UI, on).apply(); }
+
+    public boolean isShowSearch() { return sp.getBoolean(KEY_SHOW_SEARCH, true); }
+    public void setShowSearch(boolean on) { sp.edit().putBoolean(KEY_SHOW_SEARCH, on).apply(); }
+
+    public String getUsbActionPkg() { return sp.getString(KEY_USB_ACTION_PKG, ""); }
+    public void setUsbActionPkg(String pkg) { sp.edit().putString(KEY_USB_ACTION_PKG, pkg != null ? pkg.trim() : "").apply(); }
+
+    private Set<String> readCsvSet(String key) {
+        String raw = sp.getString(key, "");
+        Set<String> out = new LinkedHashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String s : raw.split(",")) {
+                String t = s.trim();
+                if (!t.isEmpty()) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    private void writeCsvSet(String key, Set<String> set) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : set) {
+            if (p == null || p.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(p.trim());
+        }
+        sp.edit().putString(key, sb.toString()).apply();
+    }
+
+    public List<CategoryRow> getCategories() {
+        List<CategoryRow> out = new ArrayList<>();
+        String raw = sp.getString(KEY_CATEGORIES, "[]");
+        if (raw == null || raw.isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "");
+                String name = o.optString("name", "").trim();
+                if (id.isEmpty() || name.isEmpty()) continue;
+                List<String> pkgs = new ArrayList<>();
+                JSONArray pa = o.optJSONArray("pkgs");
+                if (pa != null) {
+                    for (int j = 0; j < pa.length(); j++) {
+                        String p = pa.optString(j, "").trim();
+                        if (!p.isEmpty() && !pkgs.contains(p)) pkgs.add(p);
+                    }
+                }
+                out.add(new CategoryRow(id, name, pkgs));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public void saveCategories(List<CategoryRow> rows) {
+        JSONArray arr = new JSONArray();
+        if (rows != null) {
+            for (CategoryRow r : rows) {
+                if (r == null || r.name.trim().isEmpty()) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("id", r.id.isEmpty() ? ("cat_" + System.currentTimeMillis()) : r.id);
+                    o.put("name", r.name.trim());
+                    JSONArray pa = new JSONArray();
+                    for (String p : r.packages) {
+                        if (p != null && !p.trim().isEmpty()) pa.put(p.trim());
+                    }
+                    o.put("pkgs", pa);
+                    arr.put(o);
+                } catch (Exception ignored) {}
+            }
+        }
+        sp.edit().putString(KEY_CATEGORIES, arr.toString()).apply();
+    }
+
+    public String addCategory(String name) {
+        if (name == null || name.trim().isEmpty()) return "";
+        String clean = name.trim();
+        List<CategoryRow> rows = getCategories();
+        for (CategoryRow r : rows) {
+            if (r.name.equalsIgnoreCase(clean)) return r.id;
+        }
+        String id = "c" + Long.toHexString(System.currentTimeMillis()) + rows.size();
+        rows.add(new CategoryRow(id, clean, new ArrayList<>()));
+        saveCategories(rows);
+        return id;
+    }
+
+    public void deleteCategory(String id) {
+        List<CategoryRow> rows = getCategories();
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            if (rows.get(i).id.equals(id)) rows.remove(i);
+        }
+        saveCategories(rows);
+    }
+
+    public boolean toggleAppInCategory(String catId, String pkg) {
+        if (catId == null || pkg == null || pkg.isEmpty()) return false;
+        List<CategoryRow> rows = getCategories();
+        boolean added = false;
+        for (CategoryRow r : rows) {
+            if (r.id.equals(catId)) {
+                if (r.packages.contains(pkg)) {
+                    r.packages.remove(pkg);
+                    added = false;
+                } else {
+                    r.packages.add(pkg);
+                    added = true;
+                }
+                break;
+            }
+        }
+        saveCategories(rows);
+        return added;
+    }
+
+    public List<PinnedHdmi> getPinnedHdmi() {
+        List<PinnedHdmi> out = new ArrayList<>();
+        String raw = sp.getString(KEY_PINNED_HDMI, "[]");
+        if (raw == null || raw.isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id", "").trim();
+                String lbl = o.optString("label", "HDMI").trim();
+                if (!id.isEmpty()) out.add(new PinnedHdmi(id, lbl));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public boolean isHdmiPinned(String inputId) {
+        if (inputId == null || inputId.isEmpty()) return false;
+        for (PinnedHdmi h : getPinnedHdmi()) {
+            if (inputId.equals(h.inputId)) return true;
+        }
+        return false;
+    }
+
+    public boolean togglePinnedHdmi(String inputId, String label) {
+        if (inputId == null || inputId.isEmpty()) return false;
+        List<PinnedHdmi> list = getPinnedHdmi();
+        boolean removed = false;
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (inputId.equals(list.get(i).inputId)) {
+                list.remove(i);
+                removed = true;
+            }
+        }
+        if (!removed) {
+            list.add(new PinnedHdmi(inputId, label != null && !label.isEmpty() ? label : "HDMI"));
+        }
+        JSONArray arr = new JSONArray();
+        for (PinnedHdmi h : list) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", h.inputId);
+                o.put("label", h.label);
+                arr.put(o);
+            } catch (Exception ignored) {}
+        }
+        sp.edit().putString(KEY_PINNED_HDMI, arr.toString()).apply();
+        return !removed;
+    }
 
     public int getEqPreset() {
         int e = sp.getInt(KEY_EQ_PRESET, EQ_FLAT);
@@ -780,11 +1044,26 @@ public final class Prefs {
     }
 
     public String exportToJson() {
+        return exportToJson(null, false);
+    }
+
+    public String exportToJson(Context ctx, boolean includeFullBundle) {
         try {
             JSONObject o = new JSONObject();
-            o.put("version", 6);
+            o.put("version", 7);
             o.put(KEY_PINNED, sp.getString(KEY_PINNED, ""));
             o.put(KEY_HIDDEN, sp.getString(KEY_HIDDEN, ""));
+            o.put(KEY_CATEGORIES, new JSONArray(sp.getString(KEY_CATEGORIES, "[]")));
+            o.put(KEY_PINNED_HDMI, new JSONArray(sp.getString(KEY_PINNED_HDMI, "[]")));
+            o.put(KEY_KIDS_MODE, isKidsMode());
+            o.put(KEY_KIDS_PKGS, sp.getString(KEY_KIDS_PKGS, ""));
+            o.put(KEY_LOCKED_PKGS, sp.getString(KEY_LOCKED_PKGS, ""));
+            o.put(KEY_PIN_LOCK_VPN, isPinLockVpn());
+            o.put(KEY_AUTOLAUNCH_PKG, getAutoLaunchPkg());
+            o.put(KEY_SHOW_DIGIT_BADGES, isShowDigitBadges());
+            o.put(KEY_SENIOR_LARGE_UI, isSeniorLargeUi());
+            o.put(KEY_SHOW_SEARCH, isShowSearch());
+            o.put(KEY_USB_ACTION_PKG, getUsbActionPkg());
             o.put(KEY_THEME, getThemeId());
             o.put(KEY_ACCENT_ID, getAccentId());
             o.put(KEY_REACTIVE_GLOW, isReactiveGlow());
@@ -823,6 +1102,8 @@ public final class Prefs {
             if (!Double.isNaN(getWeatherLon())) o.put(KEY_WEATHER_LON, getWeatherLon());
             o.put(KEY_WEATHER_FAHRENHEIT, isWeatherFahrenheit());
             o.put(KEY_VPN_PKG, getVpnPackage());
+            o.put(KEY_VPN_PKG_2, getVpnPackageSlot(2));
+            o.put(KEY_VPN_PKG_3, getVpnPackageSlot(3));
             o.put(KEY_VPN_ONE_CLICK, isVpnOneClick());
             JSONArray keysArr = new JSONArray();
             for (KeyBinding b : getKeyBindings()) {
@@ -835,13 +1116,47 @@ public final class Prefs {
             }
             o.put(KEY_MAPPED_KEYS, keysArr);
             o.put(KEY_HOLD_BACK_VPN, isHoldBackVpn());
+
+            if (includeFullBundle) {
+                if (hasParentalPin()) o.put(KEY_PARENTAL_PIN, getParentalPin());
+                if (hasYandexToken()) {
+                    o.put(KEY_YM_TOKEN, getYandexToken());
+                    o.put(KEY_YM_UID, getYandexUid());
+                    o.put(KEY_YM_LOGIN, getYandexLogin());
+                }
+                if (ctx != null && !getWallpaperPath().isEmpty()) {
+                    File wf = new File(getWallpaperPath());
+                    if (wf.exists() && wf.length() > 256 && wf.length() <= 3 * 1024 * 1024) {
+                        byte[] wb = readBytesSafe(wf);
+                        if (wb != null) {
+                            o.put("wallpaper_b64", Base64.encodeToString(wb, Base64.NO_WRAP));
+                        }
+                    }
+                }
+            }
             return o.toString(2);
         } catch (Exception e) {
             return "{}";
         }
     }
 
+    private static byte[] readBytesSafe(File f) {
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = fis.read(buf)) > 0) baos.write(buf, 0, r);
+            return baos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public boolean importFromJson(String json) {
+        return importFromJson(null, json);
+    }
+
+    public boolean importFromJson(Context ctx, String json) {
         try {
             JSONObject o = new JSONObject(json);
             SharedPreferences.Editor ed = sp.edit();
@@ -850,6 +1165,23 @@ public final class Prefs {
                 ed.putBoolean(KEY_PINNED_INIT, true);
             }
             if (o.has(KEY_HIDDEN)) ed.putString(KEY_HIDDEN, o.optString(KEY_HIDDEN, ""));
+            if (o.has(KEY_CATEGORIES)) {
+                JSONArray cats = o.optJSONArray(KEY_CATEGORIES);
+                if (cats != null) ed.putString(KEY_CATEGORIES, cats.toString());
+            }
+            if (o.has(KEY_PINNED_HDMI)) {
+                JSONArray ph = o.optJSONArray(KEY_PINNED_HDMI);
+                if (ph != null) ed.putString(KEY_PINNED_HDMI, ph.toString());
+            }
+            if (o.has(KEY_KIDS_MODE)) ed.putBoolean(KEY_KIDS_MODE, o.optBoolean(KEY_KIDS_MODE, false));
+            if (o.has(KEY_KIDS_PKGS)) ed.putString(KEY_KIDS_PKGS, o.optString(KEY_KIDS_PKGS, ""));
+            if (o.has(KEY_LOCKED_PKGS)) ed.putString(KEY_LOCKED_PKGS, o.optString(KEY_LOCKED_PKGS, ""));
+            if (o.has(KEY_PIN_LOCK_VPN)) ed.putBoolean(KEY_PIN_LOCK_VPN, o.optBoolean(KEY_PIN_LOCK_VPN, false));
+            if (o.has(KEY_AUTOLAUNCH_PKG)) ed.putString(KEY_AUTOLAUNCH_PKG, o.optString(KEY_AUTOLAUNCH_PKG, ""));
+            if (o.has(KEY_SHOW_DIGIT_BADGES)) ed.putBoolean(KEY_SHOW_DIGIT_BADGES, o.optBoolean(KEY_SHOW_DIGIT_BADGES, true));
+            if (o.has(KEY_SENIOR_LARGE_UI)) ed.putBoolean(KEY_SENIOR_LARGE_UI, o.optBoolean(KEY_SENIOR_LARGE_UI, false));
+            if (o.has(KEY_SHOW_SEARCH)) ed.putBoolean(KEY_SHOW_SEARCH, o.optBoolean(KEY_SHOW_SEARCH, true));
+            if (o.has(KEY_USB_ACTION_PKG)) ed.putString(KEY_USB_ACTION_PKG, o.optString(KEY_USB_ACTION_PKG, ""));
             if (o.has(KEY_THEME)) ed.putInt(KEY_THEME, Math.abs(o.optInt(KEY_THEME, 0)) % THEME_COUNT);
             if (o.has(KEY_ACCENT_ID)) ed.putInt(KEY_ACCENT_ID, Math.abs(o.optInt(KEY_ACCENT_ID, 0)) % ACCENT_COUNT);
             if (o.has(KEY_REACTIVE_GLOW)) ed.putBoolean(KEY_REACTIVE_GLOW, o.optBoolean(KEY_REACTIVE_GLOW, true));
@@ -894,7 +1226,33 @@ public final class Prefs {
             if (o.has(KEY_WEATHER_LON)) ed.putLong(KEY_WEATHER_LON, Double.doubleToRawLongBits(o.getDouble(KEY_WEATHER_LON)));
             if (o.has(KEY_WEATHER_FAHRENHEIT)) ed.putBoolean(KEY_WEATHER_FAHRENHEIT, o.optBoolean(KEY_WEATHER_FAHRENHEIT, false));
             if (o.has(KEY_VPN_PKG)) ed.putString(KEY_VPN_PKG, o.optString(KEY_VPN_PKG, ""));
+            if (o.has(KEY_VPN_PKG_2)) ed.putString(KEY_VPN_PKG_2, o.optString(KEY_VPN_PKG_2, ""));
+            if (o.has(KEY_VPN_PKG_3)) ed.putString(KEY_VPN_PKG_3, o.optString(KEY_VPN_PKG_3, ""));
             if (o.has(KEY_VPN_ONE_CLICK)) ed.putBoolean(KEY_VPN_ONE_CLICK, o.optBoolean(KEY_VPN_ONE_CLICK, true));
+            if (o.has(KEY_PARENTAL_PIN)) ed.putString(KEY_PARENTAL_PIN, o.optString(KEY_PARENTAL_PIN, ""));
+            if (o.has(KEY_YM_TOKEN)) {
+                String t = o.optString(KEY_YM_TOKEN, "").trim();
+                if (!t.isEmpty()) {
+                    ed.putString(KEY_YM_TOKEN, t);
+                    ed.putString(KEY_YM_UID, o.optString(KEY_YM_UID, ""));
+                    ed.putString(KEY_YM_LOGIN, o.optString(KEY_YM_LOGIN, ""));
+                }
+            }
+            if (ctx != null && o.has("wallpaper_b64")) {
+                String b64 = o.optString("wallpaper_b64", "");
+                if (!b64.isEmpty()) {
+                    try {
+                        byte[] wb = Base64.decode(b64, Base64.DEFAULT);
+                        if (wb != null && wb.length > 256) {
+                            File wf = new File(ctx.getFilesDir(), "custom_wallpaper.img");
+                            try (FileOutputStream fos = new FileOutputStream(wf)) {
+                                fos.write(wb);
+                            }
+                            ed.putString(KEY_WALLPAPER_PATH, wf.getAbsolutePath());
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
             if (o.has(KEY_MAPPED_KEYS)) {
                 JSONArray arr = o.optJSONArray(KEY_MAPPED_KEYS);
                 if (arr != null) ed.putString(KEY_MAPPED_KEYS, arr.toString());

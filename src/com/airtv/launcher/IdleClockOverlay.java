@@ -19,7 +19,7 @@ import java.util.Locale;
 public final class IdleClockOverlay {
 
     private static final int[][] SHIFT_OFFSETS = {
-            {0, 0}, {-36, -20}, {36, -16}, {24, 24}, {-28, 22}, {0, -24}
+            {0, 0}, {-84, -48}, {84, -42}, {68, 52}, {-76, 48}, {0, -56}
     };
 
     private final FrameLayout root;
@@ -91,6 +91,7 @@ public final class IdleClockOverlay {
         MediaControlHub.get().addListener(musicListener);
         root.setAlpha(0f);
         root.setVisibility(View.VISIBLE);
+        root.requestFocus();
         root.animate().alpha(1f).setDuration(600).setInterpolator(Ui.CINEMA_EASE).start();
     }
 

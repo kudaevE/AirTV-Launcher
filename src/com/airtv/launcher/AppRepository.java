@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -19,6 +20,8 @@ import android.os.Looper;
 import android.os.UserManager;
 import android.util.LruCache;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,6 +87,7 @@ public final class AppRepository {
     private final LruCache<String, Bitmap> cardCache;
     private final Map<String, Integer> accentCache = Collections.synchronizedMap(new HashMap<>());
     private volatile List<AppModel> cachedApps = Collections.emptyList();
+    private volatile int lastPackageSignature = 0;
 
     public AppRepository(Context context) {
         this.appContext = context.getApplicationContext();
@@ -117,11 +121,99 @@ public final class AppRepository {
         }
     }
 
+    public static File getCustomPosterFile(Context ctx, String pkg) {
+        if (ctx == null || pkg == null || pkg.isEmpty()) return null;
+        File dir = new File(ctx.getApplicationContext().getFilesDir(), "posters");
+        String safe = pkg.replaceAll("[^a-zA-Z0-9._-]", "_");
+        return new File(dir, safe + ".jpg");
+    }
+
+    public static boolean hasCustomPoster(Context ctx, String pkg) {
+        File f = getCustomPosterFile(ctx, pkg);
+        return f != null && f.exists() && f.length() > 128;
+    }
+
+    public static boolean saveCustomPoster(Context ctx, String pkg, File sourceFile) {
+        if (ctx == null || pkg == null || pkg.isEmpty() || sourceFile == null || !sourceFile.exists() || sourceFile.length() < 128) {
+            return false;
+        }
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(sourceFile.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 480 && bounds.outHeight / (sample * 2) >= 270) {
+                sample *= 2;
+            }
+            BitmapFactory.Options dec = new BitmapFactory.Options();
+            dec.inSampleSize = sample;
+            dec.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap src = BitmapFactory.decodeFile(sourceFile.getAbsolutePath(), dec);
+            return writeCroppedPoster(ctx, pkg, src);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean saveCustomPoster(Context ctx, String pkg, byte[] rawBytes) {
+        if (ctx == null || pkg == null || pkg.isEmpty() || rawBytes == null || rawBytes.length < 128) return false;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 480 && bounds.outHeight / (sample * 2) >= 270) {
+                sample *= 2;
+            }
+            BitmapFactory.Options dec = new BitmapFactory.Options();
+            dec.inSampleSize = sample;
+            dec.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap src = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, dec);
+            return writeCroppedPoster(ctx, pkg, src);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean writeCroppedPoster(Context ctx, String pkg, Bitmap src) throws Exception {
+        if (src == null) return false;
+        // Center-crop to crisp 480x270 (16:9) RGB_565 poster (~20 KB on disk)
+        Bitmap out = Bitmap.createBitmap(480, 270, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(out);
+        float scale = Math.max(480f / src.getWidth(), 270f / src.getHeight());
+        int cw = Math.round(480f / scale);
+        int ch = Math.round(270f / scale);
+        int ox = Math.max(0, (src.getWidth() - cw) / 2);
+        int oy = Math.max(0, (src.getHeight() - ch) / 2);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawBitmap(src, new Rect(ox, oy, Math.min(src.getWidth(), ox + cw), Math.min(src.getHeight(), oy + ch)),
+                new Rect(0, 0, 480, 270), p);
+        src.recycle();
+
+        File f = getCustomPosterFile(ctx, pkg);
+        if (f.getParentFile() != null && !f.getParentFile().exists()) f.getParentFile().mkdirs();
+        try (FileOutputStream fos = new FileOutputStream(f)) {
+            out.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+        }
+        out.recycle();
+        return true;
+    }
+
+    public static void deleteCustomPoster(Context ctx, String pkg) {
+        File f = getCustomPosterFile(ctx, pkg);
+        if (f != null && f.exists()) f.delete();
+    }
+
     public void loadAppsAsync(Prefs prefs, AppsCallback callback) {
         ioExecutor.execute(() -> {
             boolean unlocked = isUserUnlocked();
             List<AppModel> loaded = queryInstalledApps(prefs);
             cachedApps = loaded;
+            lastPackageSignature = computeSignature(loaded);
 
             // Never lock in initial defaults during Direct Boot before user storage unlocks
             if (unlocked && !prefs.isPinnedInitialized() && loaded.size() >= 2) {
@@ -130,6 +222,31 @@ public final class AppRepository {
 
             mainHandler.post(() -> callback.onAppsLoaded(loaded));
         });
+    }
+
+    /**
+     * Lightweight background check for onResume(): detects APKs installed/removed via USB
+     * file managers or ADB while MainActivity was paused in onStop(). Zero UI flicker if unchanged.
+     */
+    public void reloadIfPackagesChangedAsync(Prefs prefs, AppsCallback callback) {
+        ioExecutor.execute(() -> {
+            List<AppModel> loaded = queryInstalledApps(prefs);
+            int sig = computeSignature(loaded);
+            if (sig != lastPackageSignature || loaded.size() != cachedApps.size()) {
+                cachedApps = loaded;
+                lastPackageSignature = sig;
+                mainHandler.post(() -> callback.onAppsLoaded(loaded));
+            }
+        });
+    }
+
+    private static int computeSignature(List<AppModel> list) {
+        int h = list.size() * 31;
+        for (AppModel a : list) {
+            h = 31 * h + a.packageName.hashCode();
+            h = 31 * h + a.label.hashCode();
+        }
+        return h;
     }
 
     private List<AppModel> queryInstalledApps(Prefs prefs) {
@@ -220,6 +337,28 @@ public final class AppRepository {
     private Bitmap renderCardBitmap(AppModel app, int w, int h, boolean darkUnified) {
         if (w <= 0 || h <= 0) return null;
         try {
+            // 0. User-uploaded custom 16:9 poster takes highest priority
+            File customPoster = getCustomPosterFile(appContext, app.packageName);
+            if (customPoster != null && customPoster.exists() && customPoster.length() > 128) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                Bitmap raw = BitmapFactory.decodeFile(customPoster.getAbsolutePath(), opts);
+                if (raw != null) {
+                    Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+                    Canvas c = new Canvas(out);
+                    float sc = Math.max((float) w / raw.getWidth(), (float) h / raw.getHeight());
+                    int cw = Math.round(w / sc);
+                    int ch = Math.round(h / sc);
+                    int ox = Math.max(0, (raw.getWidth() - cw) / 2);
+                    int oy = Math.max(0, (raw.getHeight() - ch) / 2);
+                    c.drawBitmap(raw, new Rect(ox, oy, Math.min(raw.getWidth(), ox + cw), Math.min(raw.getHeight(), oy + ch)),
+                            new Rect(0, 0, w, h), new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
+                    raw.recycle();
+                    accentCache.put(app.packageName, extractAccentFromBitmap(out, app.packageName));
+                    return out;
+                }
+            }
+
             // 1. Hand-crafted dark studio artwork for ugly system / white-box apps
             CardArtwork.StyledResult styled = CardArtwork.renderCustomCard(app.packageName, w, h, darkUnified);
             if (styled != null) {

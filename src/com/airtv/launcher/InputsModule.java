@@ -143,9 +143,9 @@ public final class InputsModule implements ModuleRegistry.TopModule {
 
         TextView title = new TextView(ctx);
         title.setTypeface(Ui.FONT_MEDIUM);
-        title.setTextSize(19f);
+        Ui.setTextSizeU(title, 19f);
         title.setTextColor(Ui.COLOR_TEXT_PRIMARY);
-        title.setText("Входы ТВ");
+        title.setText(I18n.t("Входы ТВ (HDMI / AV)", "TV Inputs (HDMI / AV)"));
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tLp.bottomMargin = Ui.dp(ctx, 14);
@@ -156,14 +156,18 @@ public final class InputsModule implements ModuleRegistry.TopModule {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         panel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(Ui.dp(ctx, 340), Ui.screenHeightPx(ctx) - Ui.dp(ctx, 150))));
+
+        TvInputManager tim = null;
+        try { tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE); } catch (Exception ignored) {}
+        Prefs prefs = host.getPrefs();
 
         View firstFocus = null;
         if (inputs.isEmpty()) {
             TextView empty = new TextView(ctx);
             empty.setTextColor(Ui.COLOR_TEXT_SECONDARY);
-            empty.setTextSize(14f);
-            empty.setText("Аппаратные HDMI/AV входы не найдены");
+            Ui.setTextSizeU(empty, 14f);
+            empty.setText(I18n.t("Аппаратные HDMI/AV входы не найдены", "No hardware HDMI/AV inputs detected"));
             list.addView(empty);
         } else {
             for (int i = 0; i < inputs.size(); i++) {
@@ -171,19 +175,47 @@ public final class InputsModule implements ModuleRegistry.TopModule {
                 CharSequence custom = info.loadCustomLabel(ctx);
                 CharSequence lbl = (custom != null && custom.length() > 0) ? custom : info.loadLabel(ctx);
                 String name = lbl != null ? lbl.toString() : info.getId();
-                String sub = inputTypeLabel(info.getType());
+                String stateLabel = "";
+                if (tim != null) {
+                    try {
+                        int st = tim.getInputState(info.getId());
+                        if (st == TvInputManager.INPUT_STATE_CONNECTED) {
+                            stateLabel = I18n.t(" · Подключено", " · Connected");
+                        } else if (st == TvInputManager.INPUT_STATE_CONNECTED_STANDBY) {
+                            stateLabel = I18n.t(" · Ожидание", " · Standby");
+                        }
+                    } catch (Exception ignored) {}
+                }
+                boolean pinned = prefs.isHdmiPinned(info.getId());
+                String sub = inputTypeLabel(info.getType()) + stateLabel + (pinned ? I18n.t("  ★", "  ★") : "");
 
                 View row = makeRow(ctx, i > 0, name, sub, () -> {
                     host.dismissOverlay();
                     switchToInput(ctx, info);
+                }, () -> {
+                    boolean nowPinned = prefs.togglePinnedHdmi(info.getId(), name);
+                    Toast.makeText(ctx, nowPinned
+                            ? I18n.t("Вход закреплён на главном экране: ", "Input pinned to Home: ") + name
+                            : I18n.t("Вход убран с главного экрана: ", "Input unpinned from Home: ") + name,
+                            Toast.LENGTH_SHORT).show();
+                    host.rebuildAppSections(null);
+                    host.showOverlay(buildInputsOverlay(ctx, host), null);
                 });
                 list.addView(row, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                 if (firstFocus == null) firstFocus = row;
             }
+            TextView tip = new TextView(ctx);
+            tip.setTypeface(Ui.FONT_REGULAR);
+            Ui.setTextSizeU(tip, 11.5f);
+            tip.setTextColor(Ui.COLOR_TEXT_MUTED);
+            tip.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 10), Ui.dp(ctx, 14), Ui.dp(ctx, 6));
+            tip.setText(I18n.t("Долгий OK — закрепить вход на главном экране (например, PS5 / HDMI 1)",
+                    "Hold OK — pin input to Home screen (e.g. PS5 / HDMI 1)"));
+            list.addView(tip);
         }
 
-        View close = makeRow(ctx, !inputs.isEmpty(), I18n.t("Закрыть", "Close"), "", host::dismissOverlay);
+        View close = makeRow(ctx, !inputs.isEmpty(), I18n.t("Закрыть", "Close"), "", host::dismissOverlay, null);
         list.addView(close, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         if (firstFocus == null) firstFocus = close;
@@ -191,9 +223,10 @@ public final class InputsModule implements ModuleRegistry.TopModule {
         return backdrop;
     }
 
-    private void switchToInput(Context ctx, TvInputInfo info) {
+    public void switchToInputId(Context ctx, String inputId) {
+        if (inputId == null || inputId.isEmpty()) return;
         try {
-            Uri uri = TvContract.buildChannelUriForPassthroughInput(info.getId());
+            Uri uri = TvContract.buildChannelUriForPassthroughInput(inputId);
             Intent i = new Intent(Intent.ACTION_VIEW, uri);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ctx.startActivity(i);
@@ -201,6 +234,10 @@ public final class InputsModule implements ModuleRegistry.TopModule {
             Toast.makeText(ctx, I18n.t("Не удалось переключить вход", "Could not switch input"),
                     Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void switchToInput(Context ctx, TvInputInfo info) {
+        switchToInputId(ctx, info.getId());
     }
 
     private String inputTypeLabel(int type) {
@@ -215,7 +252,7 @@ public final class InputsModule implements ModuleRegistry.TopModule {
         }
     }
 
-    private View makeRow(Context ctx, boolean divider, String title, String sub, Runnable action) {
+    private View makeRow(Context ctx, boolean divider, String title, String sub, Runnable action, Runnable longAction) {
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setOrientation(LinearLayout.VERTICAL);
         if (divider) Ui.addHairlineDivider(ctx, wrap);
@@ -226,6 +263,7 @@ public final class InputsModule implements ModuleRegistry.TopModule {
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
         row.setClickable(true);
+        row.setLongClickable(longAction != null);
         row.setBackground(Ui.createSheetRowBackground(ctx, 10));
         row.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 11), Ui.dp(ctx, 14), Ui.dp(ctx, 11));
 
@@ -247,6 +285,12 @@ public final class InputsModule implements ModuleRegistry.TopModule {
             row.addView(s);
         }
         row.setOnClickListener(v -> action.run());
+        if (longAction != null) {
+            row.setOnLongClickListener(v -> {
+                longAction.run();
+                return true;
+            });
+        }
         wrap.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return wrap;

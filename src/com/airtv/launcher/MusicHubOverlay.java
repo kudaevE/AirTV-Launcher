@@ -619,8 +619,14 @@ public final class MusicHubOverlay {
             });
             card.setOnClickListener(v -> {
                 Ui.playConfirm(this, prefs);
+                host.showOverlay(buildPlaylistBrowserScreen(ctx, host,
+                        I18n.t("Мне нравится", "Liked tracks"), prefs.getYandexUid(), "", true), null);
+            });
+            card.setOnLongClickListener(v -> {
+                Ui.playConfirm(this, prefs);
                 AirAudioService.playYandexLikes(ctx);
                 host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+                return true;
             });
 
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
@@ -686,8 +692,13 @@ public final class MusicHubOverlay {
             });
             card.setOnClickListener(v -> {
                 Ui.playConfirm(this, prefs);
+                host.showOverlay(buildPlaylistBrowserScreen(ctx, host, pl.title, pl.ownerUid, pl.kind, false), null);
+            });
+            card.setOnLongClickListener(v -> {
+                Ui.playConfirm(this, prefs);
                 AirAudioService.playYandexPlaylist(ctx, pl.ownerUid, pl.kind, pl.title);
                 host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+                return true;
             });
 
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
@@ -924,6 +935,174 @@ public final class MusicHubOverlay {
     }
 
     /**
+     * Full-screen Playlist / Liked Tracklist Browser with instant Play All, Shuffle,
+     * per-track launch, and Hold-OK -> "Play Next" queue insertion.
+     */
+    private static View buildPlaylistBrowserScreen(Context ctx, MainActivity host,
+                                                   String playlistTitle, String ownerUid,
+                                                   String kind, boolean isLikes) {
+        Prefs prefs = host.getPrefs();
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG_PAGE);
+        root.setClickable(true);
+        int padX = Ui.dp(ctx, prefs.isOverscanSafe() ? 48 : 36);
+        int padY = Ui.dp(ctx, prefs.isOverscanSafe() ? 24 : 20);
+        root.setPadding(padX, padY, padX, padY);
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hLp.bottomMargin = Ui.dp(ctx, 14);
+        root.addView(header, hLp);
+
+        TextView backBtn = new TextView(ctx);
+        backBtn.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(backBtn, 13f);
+        backBtn.setTextColor(Ui.createInvertedTextColors(TEXT_PRI));
+        backBtn.setBackground(makeCardBtnBg(ctx, 10));
+        backBtn.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 8), Ui.dp(ctx, 14), Ui.dp(ctx, 8));
+        backBtn.setFocusable(true);
+        backBtn.setFocusableInTouchMode(true);
+        backBtn.setClickable(true);
+        backBtn.setText(I18n.t("Назад", "Back"));
+        backBtn.setOnClickListener(v -> host.showOverlay(MusicHubOverlay.build(ctx, host), null));
+        header.addView(backBtn);
+
+        LinearLayout titleCol = new LinearLayout(ctx);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tcLp.leftMargin = Ui.dp(ctx, 16);
+        tcLp.rightMargin = Ui.dp(ctx, 12);
+        header.addView(titleCol, tcLp);
+
+        TextView titleTv = new TextView(ctx);
+        titleTv.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(titleTv, 19f);
+        titleTv.setTextColor(TEXT_PRI);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        titleTv.setText(playlistTitle);
+        titleCol.addView(titleTv);
+
+        TextView subTv = new TextView(ctx);
+        subTv.setTypeface(Ui.FONT_REGULAR);
+        Ui.setTextSizeU(subTv, 12f);
+        subTv.setTextColor(TEXT_SEC);
+        subTv.setText(I18n.t("Загрузка треков…", "Loading tracks…"));
+        titleCol.addView(subTv);
+
+        final java.util.concurrent.atomic.AtomicReference<List<YandexMusicApi.TrackItem>> loadedHolder =
+                new java.util.concurrent.atomic.AtomicReference<>(java.util.Collections.emptyList());
+
+        TextView playAllBtn = new TextView(ctx);
+        playAllBtn.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(playAllBtn, 13f);
+        playAllBtn.setTextColor(INK_DARK);
+        GradientDrawable paNorm = new GradientDrawable();
+        paNorm.setCornerRadius(Ui.dpf(ctx, 10));
+        paNorm.setColor(Ui.COLOR_YM_YELLOW);
+        GradientDrawable paFoc = new GradientDrawable();
+        paFoc.setCornerRadius(Ui.dpf(ctx, 10));
+        paFoc.setColor(0xFFFFFFFF);
+        StateListDrawable paBg = new StateListDrawable();
+        paBg.addState(new int[]{android.R.attr.state_focused}, paFoc);
+        paBg.addState(new int[]{}, paNorm);
+        playAllBtn.setBackground(paBg);
+        playAllBtn.setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 8), Ui.dp(ctx, 16), Ui.dp(ctx, 8));
+        playAllBtn.setFocusable(true);
+        playAllBtn.setFocusableInTouchMode(true);
+        playAllBtn.setClickable(true);
+        playAllBtn.setText(I18n.t("▶ Слушать всё", "▶ Play all"));
+        playAllBtn.setOnClickListener(v -> {
+            Ui.playConfirm(root, prefs);
+            if (isLikes) {
+                AirAudioService.playYandexLikes(ctx);
+            } else if (!loadedHolder.get().isEmpty()) {
+                AirAudioService.playYandexTrackList(ctx, playlistTitle, loadedHolder.get(), 0);
+            } else {
+                AirAudioService.playYandexPlaylist(ctx, ownerUid, kind, playlistTitle);
+            }
+            host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+        });
+        header.addView(playAllBtn);
+
+        TextView shufBtn = new TextView(ctx);
+        shufBtn.setTypeface(Ui.FONT_MEDIUM);
+        Ui.setTextSizeU(shufBtn, 13f);
+        shufBtn.setTextColor(Ui.createInvertedTextColors(TEXT_PRI));
+        shufBtn.setBackground(makeCardBtnBg(ctx, 10));
+        shufBtn.setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 8), Ui.dp(ctx, 14), Ui.dp(ctx, 8));
+        shufBtn.setFocusable(true);
+        shufBtn.setFocusableInTouchMode(true);
+        shufBtn.setClickable(true);
+        shufBtn.setText(I18n.t("🔀 Перемешать", "🔀 Shuffle"));
+        shufBtn.setOnClickListener(v -> {
+            Ui.playConfirm(root, prefs);
+            prefs.setShuffle(true);
+            if (isLikes) {
+                AirAudioService.playYandexLikes(ctx);
+            } else if (!loadedHolder.get().isEmpty()) {
+                AirAudioService.playYandexTrackList(ctx, playlistTitle, loadedHolder.get(), 0);
+            } else {
+                AirAudioService.playYandexPlaylist(ctx, ownerUid, kind, playlistTitle);
+            }
+            host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+        });
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        shLp.leftMargin = Ui.dp(ctx, 8);
+        header.addView(shufBtn, shLp);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        HUB_IO.execute(() -> {
+            String token = prefs.getYandexToken();
+            final List<YandexMusicApi.TrackItem> tracks;
+            if (isLikes) {
+                YandexMusicApi.LikedResult lr = YandexMusicApi.fetchLikedTracks(token, ownerUid, 120);
+                tracks = lr.tracks;
+            } else {
+                tracks = YandexMusicApi.fetchPlaylistTracks(token, ownerUid, kind);
+            }
+            MAIN.post(() -> {
+                if (!list.isAttachedToWindow()) return;
+                loadedHolder.set(tracks);
+                list.removeAllViews();
+                if (tracks.isEmpty()) {
+                    subTv.setText(I18n.t("Нет доступных треков", "No playable tracks"));
+                    return;
+                }
+                subTv.setText(tracks.size() + I18n.t(" треков  ·  Долгий OK — играть следующим",
+                        " tracks  ·  Hold OK — play next"));
+                for (int i = 0; i < tracks.size(); i++) {
+                    final int idx = i;
+                    final YandexMusicApi.TrackItem tr = tracks.get(i);
+                    View row = buildSearchTrackRow(ctx, tr, () -> {
+                        Ui.playConfirm(root, prefs);
+                        AirAudioService.playYandexTrackList(ctx, playlistTitle, tracks, idx);
+                        host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+                    }, () -> {
+                        Ui.playToggle(root, prefs, true);
+                        AirAudioService.insertPlayNext(ctx, tr);
+                    });
+                    list.addView(row);
+                }
+            });
+        });
+
+        playAllBtn.post(playAllBtn::requestFocus);
+        return root;
+    }
+
+    /**
      * Full-screen Visual Track Search with real album covers.
      */
     private static View buildSearchScreen(Context ctx, MainActivity host) {
@@ -1005,6 +1184,14 @@ public final class MusicHubOverlay {
                         results.addView(st);
                         return;
                     }
+                    TextView tip = new TextView(ctx);
+                    tip.setTypeface(Ui.FONT_REGULAR);
+                    Ui.setTextSizeU(tip, 11.5f);
+                    tip.setTextColor(TEXT_MUTED);
+                    tip.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 2), Ui.dp(ctx, 10), Ui.dp(ctx, 8));
+                    tip.setText(I18n.t("OK — воспроизвести  ·  Долгий OK — играть следующим",
+                            "OK — play  ·  Hold OK — play next"));
+                    results.addView(tip);
                     View first = null;
                     for (int i = 0; i < found.size(); i++) {
                         final int idx = i;
@@ -1013,6 +1200,9 @@ public final class MusicHubOverlay {
                             Ui.playConfirm(root, prefs);
                             AirAudioService.playYandexTrackList(ctx, q, found, idx);
                             host.showOverlay(NowPlayingOverlay.build(ctx, host), null);
+                        }, () -> {
+                            Ui.playToggle(root, prefs, true);
+                            AirAudioService.insertPlayNext(ctx, tr);
                         });
                         results.addView(row);
                         if (first == null) first = row;
@@ -1053,13 +1243,15 @@ public final class MusicHubOverlay {
         return root;
     }
 
-    private static View buildSearchTrackRow(Context ctx, YandexMusicApi.TrackItem tr, Runnable onClick) {
+    private static View buildSearchTrackRow(Context ctx, YandexMusicApi.TrackItem tr,
+                                            Runnable onClick, Runnable onLongClick) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
         row.setClickable(true);
+        row.setLongClickable(onLongClick != null);
         row.setBackground(makePosterFocusBg(ctx));
         row.setPadding(Ui.dp(ctx, 10), Ui.dp(ctx, 8), Ui.dp(ctx, 14), Ui.dp(ctx, 8));
 
@@ -1117,6 +1309,12 @@ public final class MusicHubOverlay {
         }
 
         row.setOnClickListener(v -> onClick.run());
+        if (onLongClick != null) {
+            row.setOnLongClickListener(v -> {
+                onLongClick.run();
+                return true;
+            });
+        }
         return row;
     }
 

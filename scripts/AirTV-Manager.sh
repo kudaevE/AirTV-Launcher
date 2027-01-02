@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# AirTV Launcher 4.0 — 1-Click Installer & Safe Rollback Manager (macOS / Linux)
+# AirTV Launcher 7.0 — 1-Click Installer & Safe Rollback Manager (macOS / Linux)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ -f "$SCRIPT_DIR/airtv-launcher.apk" ]; then
@@ -26,6 +26,12 @@ KNOWN_STOCK=(
   "com.sony.dtv.homelauncher"
   "com.hisense.tv.launcher"
   "com.droidlogic.mboxlauncher"
+  "com.amlogic.launcher"
+  "ru.sberdevices.starlauncher"
+  "com.yandex.tv.home"
+  "org.droidtv.nettvmarket"
+  "com.tanix.launcher"
+  "com.ugoos.launcher"
 )
 
 ensure_adb() {
@@ -57,6 +63,12 @@ find_apk() {
   msg "Ошибка: airtv-launcher.apk не найден рядом со скриптом." \
       "Error: airtv-launcher.apk not found next to this script." >&2
   exit 1
+}
+
+resolve_home_component() {
+  local adb="$1" target="$2" pkg="${3:-}"
+  "$adb" -s "$target" shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $pkg 2>/dev/null \
+    | tr -d '\r' | grep -E '^[a-zA-Z0-9_.]+/[a-zA-Z0-9_.$]+$' | tail -n 1 || true
 }
 
 connect_tv() {
@@ -103,6 +115,20 @@ connect_tv() {
   exit 1
 }
 
+do_pair() {
+  local adb="$1"
+  msg "--- Android 12–14 Wireless Debugging (adb pair) ---" "--- Android 12–14 Wireless Debugging (adb pair) ---"
+  local pair_addr="" code=""
+  if [ "$IS_RU" -eq 1 ]; then
+    read -r -p "IP:ПОРТ для сопряжения (напр. 192.168.1.122:37891): " pair_addr
+    read -r -p "6-значный код сопряжения: " code
+  else
+    read -r -p "Pairing IP:PORT (e.g. 192.168.1.122:37891): " pair_addr
+    read -r -p "6-digit pairing code: " code
+  fi
+  "$adb" pair "$pair_addr" "$code"
+}
+
 do_install() {
   local adb="$1" target="$2" update_only="$3"
   local apk pkgs found_stock=()
@@ -116,13 +142,16 @@ do_install() {
   done
 
   if [ "$update_only" -eq 0 ]; then
-    local prev
+    local prev prev_comp
     prev="$("$adb" -s "$target" shell cmd shortcut get-default-launcher 2>/dev/null | tr -d '\r' || true)"
+    prev_comp="$(resolve_home_component "$adb" "$target")"
+    if [[ "$prev_comp" == com.airtv.launcher/* ]]; then prev_comp=""; fi
     {
       echo "{"
       echo "  \"tv_target\": \"$target\","
       echo "  \"saved_at\": \"$(date '+%Y-%m-%d %H:%M:%S')\","
       echo "  \"previous_default\": \"${prev//\"/\\\"}\","
+      echo "  \"previous_component\": \"${prev_comp//\"/\\\"}\","
       printf "  \"stock_launchers\": ["
       for i in "${!found_stock[@]}"; do
         [ "$i" -gt 0 ] && printf ", "
@@ -134,7 +163,7 @@ do_install() {
     msg "Резервная копия сохранена: $BACKUP_FILE" "Backup saved: $BACKUP_FILE"
   fi
 
-  msg "Устанавливаем AirTV Launcher..." "Installing AirTV Launcher..."
+  msg "Устанавливаем AirTV Launcher 7.0..." "Installing AirTV Launcher 7.0..."
   if ! "$adb" -s "$target" install -r "$apk"; then
     "$adb" -s "$target" uninstall com.airtv.launcher >/dev/null 2>&1 || true
     "$adb" -s "$target" install "$apk"
@@ -156,6 +185,9 @@ do_install() {
     fi
   fi
 
+  "$adb" -s "$target" shell appops set com.airtv.launcher ACCESS_RESTRICTED_SETTINGS allow >/dev/null 2>&1 || true
+  "$adb" -s "$target" shell appops set com.airtv.launcher REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true
+
   local svc="com.airtv.launcher/com.airtv.launcher.HappToggleService"
   local cur_svc
   cur_svc="$("$adb" -s "$target" shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' || true)"
@@ -176,15 +208,16 @@ do_install() {
     "$adb" -s "$target" shell settings put secure enabled_notification_listeners "$cur_mls:$mls" >/dev/null 2>&1 || true
   fi
 
-  "$adb" -s "$target" shell appops set com.airtv.launcher REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1 || true
-
   "$adb" -s "$target" shell am start -n com.airtv.launcher/.MainActivity >/dev/null 2>&1 || true
-  msg "ГОТОВО! AirTV Launcher запущен на телевизоре." "DONE! AirTV Launcher is now running on your TV."
+  msg "ГОТОВО! AirTV Launcher 7.0 запущен на телевизоре." "DONE! AirTV Launcher 7.0 is now running on your TV."
 }
 
 do_rollback() {
   local adb="$1" target="$2"
-  local pkgs first=""
+  local pkgs first="" saved_comp="" restore_comp=""
+  if [ -f "$BACKUP_FILE" ]; then
+    saved_comp="$(grep -oE '"previous_component"[[:space:]]*:[[:space:]]*"[^"]+"' "$BACKUP_FILE" | head -n1 | sed 's/.*"previous_component"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' || true)"
+  fi
   pkgs="$("$adb" -s "$target" shell pm list packages | tr -d '\r')"
   for p in "${KNOWN_STOCK[@]}"; do
     if echo "$pkgs" | grep -qx "package:$p"; then
@@ -193,13 +226,19 @@ do_rollback() {
       [ -z "$first" ] && first="$p"
     fi
   done
-  if [ -n "$first" ]; then
+  restore_comp="$saved_comp"
+  if [ -z "$restore_comp" ] && [ -n "$first" ]; then
+    restore_comp="$(resolve_home_component "$adb" "$target" "$first")"
+  fi
+  if [ -n "$restore_comp" ]; then
+    "$adb" -s "$target" shell cmd package set-home-activity "$restore_comp" >/dev/null 2>&1 || true
+  elif [ -n "$first" ]; then
     "$adb" -s "$target" shell cmd package set-home-activity "$first/$first.MainActivity" >/dev/null 2>&1 || true
   fi
   "$adb" -s "$target" uninstall com.airtv.launcher >/dev/null 2>&1 || true
   "$adb" -s "$target" shell input keyevent 3 >/dev/null 2>&1 || true
-  msg "ОТКАТ ЗАВЕРШЁН! Штатный экран Android TV полностью восстановлен." \
-      "ROLLBACK COMPLETE! Stock Android TV home screen restored."
+  msg "ОТКАТ ЗАВЕРШЁН! Штатный экран Android TV / Google TV полностью восстановлен." \
+      "ROLLBACK COMPLETE! Stock Android TV / Google TV home screen restored."
 }
 
 do_status() {
@@ -211,13 +250,14 @@ do_status() {
 }
 
 echo "=============================================="
-msg "   AirTV Launcher 5.0 — Менеджер установки" "   AirTV Launcher 5.0 — Setup Manager"
+msg "   AirTV Launcher 7.0 — Менеджер установки" "   AirTV Launcher 7.0 — Setup Manager"
 echo "=============================================="
 echo ""
 msg "  [1] Установить AirTV Launcher (с бэкапом)" "  [1] Install AirTV Launcher (with backup)"
 msg "  [2] Обновить AirTV Launcher (сохранить настройки)" "  [2] Update AirTV Launcher (keep settings)"
 msg "  [3] Полный откат (вернуть штатный лаунчер)" "  [3] Full rollback (restore stock launcher)"
 msg "  [4] Проверить статус и ОЗУ на телевизоре" "  [4] Check TV status & free RAM"
+msg "  [5] Android 12–14 Wi-Fi Pairing (adb pair)" "  [5] Android 12–14 Wi-Fi Pairing (adb pair)"
 msg "  [0] Выход" "  [0] Exit"
 echo ""
 if [ "$IS_RU" -eq 1 ]; then
@@ -228,6 +268,13 @@ fi
 [ "$choice" = "0" ] && exit 0
 
 ADB="$(ensure_adb)"
+if [ "$choice" = "5" ]; then
+  do_pair "$ADB"
+  TARGET="$(connect_tv "$ADB")"
+  do_install "$ADB" "$TARGET" 0
+  exit 0
+fi
+
 TARGET="$(connect_tv "$ADB")"
 
 case "$choice" in

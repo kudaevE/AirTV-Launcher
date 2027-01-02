@@ -120,7 +120,7 @@ public final class RamModule implements ModuleRegistry.TopModule {
         long totalMb = mi != null ? mi.totalMem / (1024L * 1024L) : 0;
         long availMb = mi != null ? mi.availMem / (1024L * 1024L) : 0;
         long usedMb = Math.max(0, totalMb - availMb);
-        long appHeapMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024L * 1024L);
+        long appPssMb = readOwnPssMb(ctx);
 
         FrameLayout backdrop = new FrameLayout(ctx);
         backdrop.setBackgroundColor(0xCC000000);
@@ -134,8 +134,8 @@ public final class RamModule implements ModuleRegistry.TopModule {
         panel.setClickable(true);
 
         int panelW = Math.min(Ui.dp(ctx, 510), Ui.screenWidthPx(ctx) - Ui.dp(ctx, 48));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                panelW, Ui.dp(ctx, 430));
+        int panelH = Math.min(Ui.dp(ctx, 470), Ui.screenHeightPx(ctx) - Ui.dp(ctx, 48));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(panelW, panelH);
         lp.gravity = Gravity.CENTER;
         backdrop.addView(panel, lp);
 
@@ -152,7 +152,7 @@ public final class RamModule implements ModuleRegistry.TopModule {
         stats.setFontFeatureSettings("tnum");
         stats.setTextColor(Ui.COLOR_TEXT_SECONDARY);
         stats.setText(I18n.t("Свободно ", "Free ") + availMb + I18n.t(" из ", " / ") + totalMb
-                + I18n.t(" МБ  ·  AirTV ~", " MB  ·  AirTV ~") + Math.max(1, appHeapMb) + I18n.t(" МБ", " MB"));
+                + I18n.t(" МБ  ·  AirTV PSS ", " MB  ·  AirTV PSS ") + Math.max(1, appPssMb) + I18n.t(" МБ", " MB"));
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         stLp.topMargin = Ui.dp(ctx, 5);
@@ -199,6 +199,18 @@ public final class RamModule implements ModuleRegistry.TopModule {
                 I18n.t("Подключение и IP-адрес ТВ", "Wi-Fi networks & IP address"), () -> {
                     host.dismissOverlay();
                     launchSettingsAction(ctx, Settings.ACTION_WIFI_SETTINGS);
+                });
+
+        addBtn(ctx, list, true,
+                I18n.t("Освободить ОЗУ (фоновые приложения)", "Free RAM (background apps)"),
+                I18n.t("Закрывает кэшированный фон, не трогая AirTV и VPN", "Trims cached background apps safely"), () -> {
+                    int killed = trimBackgroundProcesses(ctx, host);
+                    host.cleanCacheSafely();
+                    System.gc();
+                    refreshRam();
+                    Toast.makeText(ctx, I18n.t("ОЗУ освобождена (обработано: ", "RAM freed (trimmed: ") + killed + ")",
+                            Toast.LENGTH_SHORT).show();
+                    host.dismissOverlay();
                 });
 
         addBtn(ctx, list, true,
@@ -252,6 +264,51 @@ public final class RamModule implements ModuleRegistry.TopModule {
 
         first.post(first::requestFocus);
         return backdrop;
+    }
+
+    public static void openBluetoothSettings(Context ctx) {
+        try {
+            Intent i = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(fallback);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private long readOwnPssMb(Context ctx) {
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                android.os.Debug.MemoryInfo[] infos = am.getProcessMemoryInfo(new int[]{android.os.Process.myPid()});
+                if (infos != null && infos.length > 0) {
+                    return Math.max(1L, infos[0].getTotalPss() / 1024L);
+                }
+            }
+        } catch (Exception ignored) {}
+        return Math.max(1L, (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024L * 1024L));
+    }
+
+    private int trimBackgroundProcesses(Context ctx, MainActivity host) {
+        int count = 0;
+        try {
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return 0;
+            String selfPkg = ctx.getPackageName();
+            String vpnPkg = host.getVpnModule().resolveVpnPackage(host);
+            for (AppModel app : host.getAppRepository().getCachedApps()) {
+                if (app.packageName.equals(selfPkg) || app.packageName.equals(vpnPkg)) continue;
+                try {
+                    am.killBackgroundProcesses(app.packageName);
+                    count++;
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        return count;
     }
 
     private void launchSettingsAction(Context ctx, String action) {
